@@ -675,6 +675,91 @@ function testZoteroSubScriptLoading() {
   assert.equal(PAPER_TYPE_LABELS.numerical, '数值计算');
 }
 
+async function testRealMathRenderingInNote() {
+  const { topItem, pdf, Zotero } = makeMockEnv();
+  const record = {
+    model: 'deepseek-flash',
+    provider: 'DeepSeek',
+    count: 12,
+    parts: 1,
+    result: {
+      title: '物理信息神经网络数学公式渲染验证',
+      abstract: '求解方程 $u_t + u u_x = 0$，相对 $L^2$ 误差达 $10^{-3}$，成本仅 $50 且不超过 $5–$10 区间。',
+      paperType: 'numerical',
+      focus: '研究函数关系 $f(x) = ax + b$ 与场变量 \\(u(t, x)\\) 的数值逼近，避免误伤 foo_bar。',
+      mechanism: [
+        '通过自动微分构造如下残差方程：',
+        '$$',
+        '\\frac{\\partial u}{\\partial t} + u \\frac{\\partial u}{\\partial x} = \\nu \\frac{\\partial^2 u}{\\partial x^2}',
+        '$$',
+        '其中参数 $\\lambda_1$ 控制对流项，并保持 `my_var_name` 与 https://example.com/a_b?x_1=2 不变。',
+      ].join('\n'),
+      features: [
+        '总损失由 $MSE_u$ 与 $MSE_f$ 组成，配点数 $N_f = 10000$。',
+        '非法公式 $\\frac{a}{b$ 应安全降级，不破坏笔记结构。',
+      ],
+      terms: [
+        { term: '残差损失 $MSE_f$', meaning: '在配点上评估 \\(f(t, x) = 0\\) 的均方误差。' },
+      ],
+      route: [
+        { label: 'Section 2 控制方程', why: '核对 $u_t + u u_x = 0$ 的边界条件。', page: 2, verified: true },
+      ],
+      visuals: [
+        {
+          kind: 'equation',
+          label: '式 (3) Burgers 方程',
+          reading: '核心控制方程：\\[u_t + u u_x = \\nu u_{xx}\\] 其中 $u$ 为速度场。',
+          numbers: '$N_u = 100$，$N_f = 10000$，预算 $100。',
+          supports: '支持无网格正反问题求解。',
+          page: 3,
+          verified: true,
+        },
+      ],
+      questions: ['当 $\\nu \\to 0$ 时解的激波如何演化？'],
+      limits: '不含数学特征的 $hello world this is prose$ 与 $纯中文$ 不应被误判为公式。',
+    },
+  };
+
+  const html = await renderNoteHTML({ topItem, pdf, review: false, record, settings: {}, Zotero });
+  const wrapped = prepareNoteForZotero(html);
+
+  // Schema v9 preserved
+  assert(wrapped.startsWith('<div data-schema-version="9">'), 'must wrap with data-schema-version="9"');
+  assert(wrapped.endsWith('</div>'), 'must close wrapper div');
+
+  // Native inline math nodes emitted for equations, functions, variables, and \(...\)
+  assert(wrapped.includes('<span class="math">$u_t + u u_x = 0$</span>'), 'inline equation should be native math node');
+  assert(wrapped.includes('<span class="math">$f(x) = ax + b$</span>'), 'inline function should be native math node');
+  assert(wrapped.includes('<span class="math">$u(t, x)$</span>'), '\\(...\\) should emit native math node');
+  assert(wrapped.includes('<span class="math">$MSE_u$</span>'), '$MSE_u$ should emit native math node');
+  assert(wrapped.includes('<span class="math">$N_f = 10000$</span>'), '$N_f = 10000$ should emit native math node');
+  assert(wrapped.includes('<span class="math">$L^2$</span>'), '$L^2$ should emit native math node');
+  assert(wrapped.includes('<span class="math">$\\lambda_1$</span>'), '$\\lambda_1$ should emit native math node');
+  assert(wrapped.includes('<span class="math">$u$</span>'), 'single variable $u$ should emit native math node');
+
+  // Native block math nodes emitted for multi-line $$...$$ and \[...\]
+  assert(
+    wrapped.includes('<pre class="math">$$\\frac{\\partial u}{\\partial t} + u \\frac{\\partial u}{\\partial x} = \\nu \\frac{\\partial^2 u}{\\partial x^2}$$</pre>'),
+    'multi-line $$...$$ in mechanism should emit single block math node'
+  );
+  assert(
+    wrapped.includes('<pre class="math">$$u_t + u u_x = \\nu u_{xx}$$</pre>'),
+    '\\[...\\] in visual reading should emit block math node'
+  );
+
+  // Block math <pre class="math"> must NEVER be illegally nested inside <p>...</p>
+  assert(!/<p\b[^>]*>(?:(?!<\/p>).)*<pre class="math">/s.test(wrapped), '<pre class="math"> must not be nested inside <p>');
+
+  // Safety & non-math protections
+  assert(wrapped.includes('$5–$10'), 'currency range preserved');
+  assert(wrapped.includes('预算 $100'), 'currency amount preserved');
+  assert(wrapped.includes('foo_bar') && wrapped.includes('my_var_name'), 'snake_case identifiers preserved');
+  assert(wrapped.includes('https://example.com/a_b?x_1=2'), 'URL preserved');
+  assert(!wrapped.includes('<span class="math">$hello world this is prose$</span>'), 'English prose must not become math node');
+  assert(!wrapped.includes('<span class="math">$纯中文$</span>'), 'Chinese prose must not become math node');
+  assert(!wrapped.includes('<span class="math">$\\frac{a}{b$</span>'), 'malformed LaTeX must not become math node');
+}
+
 (async () => {
   await testFullV2PaperNote();
   testStructuresAndTargetLinks();
@@ -683,6 +768,7 @@ function testZoteroSubScriptLoading() {
   await testLocalOnlyAndAbstractOnly();
   await testXSSResistance();
   await testPrepareNoteForZoteroAndMathHook();
+  await testRealMathRenderingInNote();
   testZoteroSubScriptLoading();
   console.log('render tests OK');
 })().catch(err => {

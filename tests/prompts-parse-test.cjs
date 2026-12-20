@@ -85,8 +85,20 @@ runTest('config() parses v2 defaults for both paper and review modes', () => {
   assert.equal(paperCfg.paperType, 'auto');
   assert.equal(paperCfg.embedCrops, false);
   assert.equal(paperCfg.promptVersion, 2);
+  assert.equal(paperCfg.historyEnabled, true);
+  assert.equal(paperCfg.historyLimit, 30);
+  assert.equal(paperCfg.historyRetentionDays, 30);
+  assert.equal(paperCfg.settings['任务历史'], '开启');
+  assert.equal(paperCfg.settings['历史保留条数'], '30');
+  assert.equal(Prompts.DEFAULT_HISTORY_LIMIT, 30);
+  assert.equal(Prompts.DEFAULT_HISTORY_RETENTION_DAYS, 30);
   assert.match(paperCfg.prompt, /直观机制/);
   assert.match(paperCfg.prompt, /作者主张/);
+  assert.match(paperCfg.prompt, /标准 LaTeX/);
+  assert.match(paperCfg.prompt, /\$\.\.\.\$/);
+  assert.match(paperCfg.prompt, /\$\$\.\.\.\$\$/);
+  assert.match(Prompts.safe, /标准 LaTeX/);
+  assert.match(Prompts.safe, /严禁输出任何原始 HTML 标签/);
   assert.doesNotMatch(paperCfg.prompt, /综述的覆盖范围/);
 
   const reviewCfg = Prompts.config(Prompts.defaults, true);
@@ -95,7 +107,38 @@ runTest('config() parses v2 defaults for both paper and review modes', () => {
   assert.match(reviewCfg.prompt, /绝不编造|严禁编造/);
 });
 
-runTest('config() parses legacy v1 settings with safe defaults', () => {
+const V2_021_SETTINGS = `[设置]
+提示词版本=2
+服务=OpenAI
+模型=gpt-4.1
+阅读范围=全文图文
+论文结构=数值计算
+思考模式=关闭
+温度=0.3
+重点图表公式=开启
+推荐阅读路线=开启
+关键术语=开启
+引导问题=开启
+嵌入关键原图=开启
+本地缓存=开启
+
+[公共提示词]
+用户自定义0.2.1公共提示词
+
+[翻译提示词]
+用户自定义0.2.1翻译提示词
+
+[论文提示词]
+用户自定义0.2.1论文提示词
+
+[综述提示词]
+用户自定义0.2.1综述提示词
+
+[图表公式与路线]
+用户自定义0.2.1图表提示词
+`;
+
+runTest('config() parses legacy v1 and 0.2.0/0.2.1 settings with safe defaults and preserves custom prompts', () => {
   const cfg = Prompts.config(V1_DEFAULTS, false);
   assert.equal(cfg.provider, 'OpenAI');
   assert.equal(cfg.model, 'gpt-4.1');
@@ -105,8 +148,45 @@ runTest('config() parses legacy v1 settings with safe defaults', () => {
   assert.equal(cfg.promptVersion, 1);
   assert.equal(cfg.paperType, 'auto');
   assert.equal(cfg.embedCrops, false);
+  assert.equal(cfg.historyEnabled, true);
+  assert.equal(cfg.historyLimit, 30);
+  assert.equal(cfg.historyRetentionDays, 30);
   assert.equal(cfg.settings['论文结构'], '自动');
   assert.equal(cfg.settings['嵌入关键原图'], '关闭');
+  assert.equal(cfg.settings['任务历史'], '开启');
+  assert.equal(cfg.settings['历史保留条数'], '30');
+
+  // 0.2.0 / 0.2.1 settings (without 任务历史 / 历史保留条数) must parse cleanly without migration nagging or prompt overwrite
+  const cfg021 = Prompts.config(V2_021_SETTINGS, false);
+  assert.equal(cfg021.provider, 'OpenAI');
+  assert.equal(cfg021.model, 'gpt-4.1');
+  assert.equal(cfg021.paperType, 'numerical');
+  assert.equal(cfg021.embedCrops, true);
+  assert.equal(cfg021.promptVersion, 2);
+  assert.equal(cfg021.historyEnabled, true);
+  assert.equal(cfg021.historyLimit, 30);
+  assert.equal(cfg021.historyRetentionDays, 30);
+  assert.equal(cfg021.settings['任务历史'], '开启');
+  assert.equal(cfg021.settings['历史保留条数'], '30');
+  assert.match(cfg021.prompt, /用户自定义0\.2\.1公共提示词/);
+  assert.match(cfg021.prompt, /用户自定义0\.2\.1图表提示词/);
+  assert.equal(Prompts.needsPromptMigration(V2_021_SETTINGS), false);
+
+  // Explicit history toggles and boundary limits (1..200)
+  const rawClosedMin = Prompts.defaults
+    .replace('任务历史=开启', '任务历史=关闭')
+    .replace('历史保留条数=30', '历史保留条数=1');
+  const cfgMin = Prompts.config(rawClosedMin, false);
+  assert.equal(cfgMin.historyEnabled, false);
+  assert.equal(cfgMin.historyLimit, 1);
+
+  const rawMax = Prompts.defaults.replace('历史保留条数=30', '历史保留条数=200');
+  assert.equal(Prompts.config(rawMax, false).historyLimit, 200);
+
+  const rawCustomDays = Prompts.defaults.replace('历史保留条数=30', '历史保留条数=50\n历史保留天数=14');
+  const cfgDays = Prompts.config(rawCustomDays, false);
+  assert.equal(cfgDays.historyLimit, 50);
+  assert.equal(cfgDays.historyRetentionDays, 14);
 });
 
 runTest('config() maps all PAPER_TYPES to internal keys', () => {
@@ -138,6 +218,12 @@ runTest('config() rejects invalid provider, model, temp, scope, paperType, and t
   assert.throws(() => Prompts.config(Prompts.defaults.replace('论文结构=自动', '论文结构=玄学'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('嵌入关键原图=关闭', '嵌入关键原图=是'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('提示词版本=2', '提示词版本=abc'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('任务历史=开启', '任务历史=maybe'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=0'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=201'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=-5'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=12.5'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=abc'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('[翻译提示词]', '[其他分区]'), false));
 });
 
@@ -170,10 +256,14 @@ runTest('migratePromptDefaults() upgrades prompts to v2 while preserving custom 
   assert.equal(cfgPaper.settings['引导问题'], '关闭');
   assert.equal(cfgPaper.settings['推荐阅读路线'], '开启');
 
-  // Upgraded v2 metadata & defaults
+  // Upgraded v2/0.3.0 metadata & defaults
   assert.equal(cfgPaper.promptVersion, 2);
   assert.equal(cfgPaper.paperType, 'auto');
   assert.equal(cfgPaper.embedCrops, false);
+  assert.equal(cfgPaper.historyEnabled, true);
+  assert.equal(cfgPaper.historyLimit, 30);
+  assert.equal(cfgPaper.settings['任务历史'], '开启');
+  assert.equal(cfgPaper.settings['历史保留条数'], '30');
 
   // Prompt bodies replaced with v2 defaults
   assert.doesNotMatch(migrated, /旧版公共提示词内容/);
@@ -200,6 +290,8 @@ runTest('buildInstructions() reflects scope, review, paperType, embedCrops, and 
   assert.match(sys, /questions/);
   assert.match(sys, /papers 返回空数组/);
   assert.match(sys, /paperType/);
+  assert.match(sys, /标准 LaTeX/);
+  assert.match(sys, /严禁输出任何原始 HTML 标签/);
 });
 
 runTest('buildPartialPrompt() generates targeted system and user prompts for each module', () => {
@@ -220,6 +312,7 @@ runTest('buildPartialPrompt() generates targeted system and user prompts for eac
   assert.equal(v.module, 'visuals');
   assert.deepEqual(v.targetFields, ['visuals', 'limits']);
   assert.match(v.system, /严禁输出 title/);
+  assert.match(v.system, /标准 LaTeX/);
   assert.match(v.user, /§3\.1 连续时间模型/);
 
   const g = Prompts.buildPartialPrompt('guide', cfg, existing);
