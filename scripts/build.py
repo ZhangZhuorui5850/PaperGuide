@@ -13,9 +13,21 @@ version = manifest["version"]
 if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", version):
     raise ValueError("Invalid version")
 ET.parse(src / "window.xhtml")
+names = (
+    "bootstrap.js",
+    "window.xhtml",
+    "manifest.json",
+    "lib/anchors.js",
+    "lib/math.js",
+    "lib/prompts.js",
+    "lib/parse.js",
+    "lib/render.js",
+)
+missing = [name for name in names if not (src / name).is_file()]
+if missing:
+    raise FileNotFoundError(f"Missing extension source files: {', '.join(missing)}")
 out = root / "dist" / f"PaperGuide-{version}-dev.xpi"
 out.parent.mkdir(exist_ok=True)
-names = ("bootstrap.js", "window.xhtml", "manifest.json")
 with ZipFile(out, "w") as z:
     for name in names:
         z.writestr(ZipInfo(name), (src / name).read_bytes(), ZIP_DEFLATED)
