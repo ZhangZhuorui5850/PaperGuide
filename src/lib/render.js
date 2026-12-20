@@ -643,10 +643,14 @@
         if (record?.offlineRelayout) footerParts.push('离线重排（未联网）');
         else if (record?.fromCache) footerParts.push('已载入本地缓存（未联网）');
 
+        const MODULE_LABELS = { translation: '译文', visuals: '图表公式', guide: '导读' };
         if (Array.isArray(record?.modules) && record.modules.filter(str).length) {
-          footerParts.push('模块刷新：' + record.modules.filter(str).map(s => s.trim()).join('、'));
+          footerParts.push('模块刷新：' + record.modules.filter(str).map(s => MODULE_LABELS[s.trim()] || s.trim()).join('、'));
         } else if (str(record?.modules)) {
-          footerParts.push('模块刷新：' + record.modules.trim());
+          footerParts.push('模块刷新：' + (MODULE_LABELS[record.modules.trim()] || record.modules.trim()));
+        } else if (record?.modules && typeof record.modules === 'object') {
+          const mods = Object.keys(record.modules).filter(str).map(k => MODULE_LABELS[k.trim()] || k.trim());
+          if (mods.length) footerParts.push('模块刷新：' + mods.join('、'));
         }
 
         if (str(quality)) footerParts.push(quality.trim());
