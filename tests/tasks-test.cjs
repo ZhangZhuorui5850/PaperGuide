@@ -245,6 +245,16 @@ function testFormattingAndNoPercentOrEta() {
   assert.equal(outputs[outputs.length - 1][1].includes('3/15 页'), true);
 
   clock += 10000;
+  mgr.setPhase(t.id, 'confirm', '等待发送确认');
+  const confirmSummary = PG_Tasks.formatStatusSummary(mgr.getTask(), clock);
+  const confirmMenu = PG_Tasks.formatMenuLabel(mgr.getTask(), clock);
+  assert.equal(mgr.getTask().pageProgress, null, 'Leaving extract phase must clear stale pageProgress');
+  assert.equal(mgr.getTask().totalPages, 15, 'Leaving extract phase must preserve totalPages');
+  assert.equal(confirmSummary.includes('3 / 15 页'), false, 'Confirm summary must not show stale page progress: ' + confirmSummary);
+  assert.equal(confirmMenu.includes('3/15 页'), false, 'Confirm menu must not show stale page progress: ' + confirmMenu);
+  outputs.push(['confirm summary', confirmSummary]);
+  outputs.push(['confirm menu', confirmMenu]);
+
   mgr.markBackground(t.id);
   mgr.beginRequest(t.id, { current: 2, total: 3, timeoutMs: 360000 });
   clock += 42000;
@@ -747,7 +757,78 @@ function testInterruptedSnapshotRecovery() {
   assert.equal(rEarly.retryPlan.estimatedCalls, null);
   assert.equal(rEarly.interruptedInfo.summary.includes('不会自动重发付费请求'), true);
 
-  // 8g. Manager restoreInterrupted integrates smoothly and avoids taskId collision
+  // 8g. Partial visuals & cacheEnabled=false MUST NOT reuse full-guide .part/.pending artifacts (H-1)
+  const partialVisualsSnap = {
+    id: 'task-13',
+    status: 'running',
+    itemTitle: 'Partial Visuals Paper',
+    action: 'partial:visuals',
+    phase: 'request',
+    digest: 'digest-partial-vis',
+    full: true,
+    cacheEnabled: true,
+    ranges: [[0, 36], [36, 72], [72, 90]],
+    totalParts: 3,
+    totalPages: 90,
+    startedAt: now - 40000,
+    updatedAt: now - 10000,
+  };
+  const rPartialVis = PG_Tasks.restoreInterruptedSnapshot(
+    partialVisualsSnap,
+    {
+      hasPending: true,
+      parts: [
+        { a: 0, b: 36, valid: true },
+        { a: 36, b: 72, valid: true },
+      ],
+    },
+    now
+  );
+  assert.equal(rPartialVis.status, 'interrupted');
+  assert.equal(rPartialVis.interruptedInfo.hasPending, false, 'partial:visuals must ignore full-guide .pending');
+  assert.equal(rPartialVis.interruptedInfo.reusableParts, 0, 'partial:visuals must not reuse full-guide .part');
+  assert.equal(rPartialVis.interruptedInfo.reusablePages, 0);
+  assert.equal(rPartialVis.interruptedInfo.remainingCalls, 4, '3 batches + 1 synthesis = 4 calls');
+  assert.equal(rPartialVis.retryPlan.estimatedCalls, 4);
+  assert.equal(rPartialVis.retryPlan.requiresNetwork, true);
+  assert.deepEqual(PG_Tasks.getAvailableActions(rPartialVis), ['retry', 'dismiss']);
+
+  const partialVisPlanSingle = PG_Tasks.buildRetryPlan({
+    action: 'partial:visuals',
+    full: true,
+    hasPending: true,
+    totalParts: 1,
+    reusableParts: 1,
+    totalPages: 12,
+    reusablePages: 12,
+  });
+  assert.equal(partialVisPlanSingle.hasPending, false);
+  assert.equal(partialVisPlanSingle.reusableParts, 0);
+  assert.equal(partialVisPlanSingle.estimatedCalls, 1);
+
+  const noCacheSnap = {
+    ...multiSnap,
+    id: 'task-14',
+    cacheEnabled: false,
+  };
+  const rNoCache = PG_Tasks.restoreInterruptedSnapshot(
+    noCacheSnap,
+    {
+      hasPending: true,
+      parts: [
+        { a: 0, b: 36, valid: true },
+        { a: 36, b: 72, valid: true },
+      ],
+    },
+    now
+  );
+  assert.equal(rNoCache.interruptedInfo.hasPending, false, 'cacheEnabled=false must ignore .pending');
+  assert.equal(rNoCache.interruptedInfo.reusableParts, 0, 'cacheEnabled=false must ignore .part');
+  assert.equal(rNoCache.interruptedInfo.reusablePages, 0);
+  assert.equal(rNoCache.interruptedInfo.remainingCalls, 4, '3 batches + 1 synthesis = 4 calls');
+  assert.equal(rNoCache.retryPlan.estimatedCalls, 4);
+
+  // 8h. Manager restoreInterrupted integrates smoothly and avoids taskId collision
   const mgr = PG_Tasks.createTaskManager({ now: () => now });
   const restoredInMgr = mgr.restoreInterrupted(multiSnap, {
     hasPending: false,

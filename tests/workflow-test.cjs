@@ -10,6 +10,7 @@ const LIB_FILES = [
   'src/lib/prompts.js',
   'src/lib/parse.js',
   'src/lib/render.js',
+  'src/lib/tasks.js',
 ];
 
 const FAKE_JPEG_DATA_URI =
@@ -31,7 +32,20 @@ function createHarness() {
   const embeddedImports = [];
   let failEmbeddedImport = false;
 
+  // Configurable mock HTTP & Services behavior for PG-001 tests
+  let httpRequestHandler = null;
+  let confirmPromptResult = true;
+  const confirmCalls = [];
+  const apiKeysByProvider = new Map();
+
   const normPath = p => path.posix.normalize(String(p));
+  const ensureDirs = dirPath => {
+    let cur = normPath(dirPath);
+    while (cur && cur !== '/' && cur !== '.' && !dirs.has(cur)) {
+      dirs.add(cur);
+      cur = path.posix.dirname(cur);
+    }
+  };
 
   const PathUtils = {
     profileDir: '/mock/profile',
@@ -56,8 +70,7 @@ function createHarness() {
     },
     async writeUTF8(p, data, opts) {
       const np = normPath(p);
-      const dir = path.posix.dirname(np);
-      dirs.add(dir);
+      ensureDirs(path.posix.dirname(np));
       if (opts?.tmpPath) {
         const tp = normPath(opts.tmpPath);
         vfs.set(tp, new Uint8Array(Buffer.from(String(data), 'utf8')));
@@ -66,7 +79,26 @@ function createHarness() {
       vfs.set(np, new Uint8Array(Buffer.from(String(data), 'utf8')));
     },
     async makeDirectory(p) {
-      dirs.add(normPath(p));
+      ensureDirs(normPath(p));
+    },
+    async getChildren(p) {
+      const np = normPath(p);
+      if (!dirs.has(np)) throw Error('ENOENT: ' + np);
+      const prefix = np.endsWith('/') ? np : np + '/';
+      const children = new Set();
+      for (const k of vfs.keys()) {
+        if (k.startsWith(prefix)) {
+          const rest = k.slice(prefix.length);
+          if (rest) children.add(normPath(prefix + rest.split('/')[0]));
+        }
+      }
+      for (const d of dirs) {
+        if (d.startsWith(prefix)) {
+          const rest = d.slice(prefix.length);
+          if (rest) children.add(normPath(prefix + rest.split('/')[0]));
+        }
+      }
+      return [...children];
     },
     async remove(p, opts) {
       const np = normPath(p);
@@ -208,7 +240,45 @@ function createHarness() {
     }
   }
 
+  class MockCancelledException extends Error {
+    constructor(msg = 'Request cancelled') {
+      super(msg);
+      this.name = 'CancelledException';
+    }
+  }
+
+  class MockTimeoutException extends Error {
+    constructor(msg = 'Request timed out') {
+      super(msg);
+      this.name = 'TimeoutException';
+    }
+  }
+
+  const win = { closed: false, focus() {} };
+
+  const Services = {
+    logins: {
+      findLogins(_host, _formSubmitURL, realm) {
+        if (realm !== 'PaperGuide') return [];
+        const rows = [];
+        for (const [provider, password] of apiKeysByProvider.entries()) {
+          rows.push({ username: provider, password });
+        }
+        return rows;
+      },
+    },
+    prompt: {
+      confirm(_parent, title, message) {
+        confirmCalls.push({ title, message });
+        return confirmPromptResult;
+      },
+    },
+  };
+
   const Zotero = {
+    getMainWindow() {
+      return win;
+    },
     Libraries: {
       userLibraryID: 1,
       get(libID) {
@@ -235,6 +305,12 @@ function createHarness() {
       async getAsync(id) {
         return itemsById.get(id) || null;
       },
+      getByLibraryAndKey(libID, key) {
+        for (const it of itemsById.values()) {
+          if (it.libraryID === libID && it.key === key) return it;
+        }
+        return null;
+      },
     },
     Attachments: {
       async importEmbeddedImage({ blob, parentItemID }) {
@@ -255,7 +331,12 @@ function createHarness() {
       },
     },
     HTTP: {
-      async request() {
+      CancelledException: MockCancelledException,
+      TimeoutException: MockTimeoutException,
+      async request(method, url, options) {
+        if (typeof httpRequestHandler === 'function') {
+          return await httpRequestHandler(method, url, options);
+        }
         throw Error('Unexpected real HTTP request in offline/mock workflow test');
       },
     },
@@ -322,6 +403,7 @@ function createHarness() {
 
   const sandbox = {
     Zotero,
+    Services,
     IOUtils,
     PathUtils,
     crypto: webcrypto,
@@ -342,21 +424,31 @@ function createHarness() {
   }
   vm.runInContext(fs.readFileSync('src/bootstrap.js', 'utf8'), ctx, { filename: 'src/bootstrap.js' });
 
-  const win = { closed: false, focus() {} };
-
   return {
     ctx,
     win,
     vfs,
+    dirs,
     Zotero,
+    Services,
     IOUtils,
     PathUtils,
     renderCalls,
     createdCanvases,
     savedNotes,
     embeddedImports,
+    confirmCalls,
     setFailEmbeddedImport(flag) {
       failEmbeddedImport = Boolean(flag);
+    },
+    setHttpHandler(fn) {
+      httpRequestHandler = fn;
+    },
+    setTestApiKey(provider, key) {
+      apiKeysByProvider.set(provider, key);
+    },
+    setConfirmResult(flag) {
+      confirmPromptResult = Boolean(flag);
     },
     addPaper,
     replacePdfBytes,
@@ -1145,6 +1237,1130 @@ async function runScenario9() {
   console.log('  PASS: Scenario 9');
 }
 
+function makeDeferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function make40Pages() {
+  return Array.from({ length: 40 }, (_, i) => {
+    const p = i + 1;
+    if (p === 3) {
+      return 'Burgers equation:\nu_t + u u_x = 0, (3)\nMSE = MSE_u + MSE_f, (4)\nLong enough page content to avoid sparse warning in multi-batch test.';
+    }
+    if (p === 38) {
+      return 'Table B.1\nAppendix extended stability test results across 40 pages of comprehensive experiments and derivations.';
+    }
+    return `PDF Page ${p} detailed text content discussing physics-informed neural networks, numerical stability, and boundary conditions.`;
+  });
+}
+
+function makeHttpJsonResponse(obj, totalTokens = 1234) {
+  return {
+    status: 200,
+    responseText: JSON.stringify({
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(obj) } }],
+      usage: { total_tokens: totalTokens },
+    }),
+  };
+}
+
+function assertNoPercentOrEta(text, label) {
+  const s = String(text || '');
+  assert.equal(s.includes('%') || s.includes('％'), false, `${label} must NOT contain percentage sign: ${s}`);
+  assert.equal(
+    /预计剩余|剩余时间|预计完成|\bETA\b/i.test(s),
+    false,
+    `${label} must NOT contain ETA/remaining-time phrasing: ${s}`
+  );
+}
+
+async function runScenario10() {
+  console.log('Scenario 10: Delayed response + close window background continuation + reopen recovery (cache ON & OFF)');
+
+  for (const cacheEnabled of [true, false]) {
+    const h = createHarness();
+    const { item, pdf } = h.addPaper({
+      key: cacheEnabled ? 'BGON0001' : 'BGOFF001',
+      title: cacheEnabled ? 'Background Paper Cache ON' : 'Background Paper Cache OFF',
+      pdfKey: cacheEnabled ? 'BGONPDF1' : 'BGOFFPDF',
+      pdfBytes: cacheEnabled ? 'BG-CACHE-ON-BYTES' : 'BG-CACHE-OFF-BYTES',
+      pages: makeRaissiPages(),
+    });
+
+    const rawCfg = cacheEnabled
+      ? h.ctx.defaults
+      : h.ctx.defaults.replace('缓存=开启', '缓存=关闭');
+    const cfg = h.ctx.config(rawCfg, false);
+    assert.equal(cfg.cache, cacheEnabled);
+
+    const fp = await h.ctx.targetFile(pdf);
+    const digest = await h.ctx.digestOf(item, pdf, cfg, fp, h.ctx.metaOf(item));
+    const cachePath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', digest + '.json');
+    const indexPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'index.json');
+    const activeTaskPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'active-task.json');
+
+    const mgr = h.ctx.getTaskManager();
+    const T = h.ctx.PG_Tasks;
+    const reqStarted = makeDeferred();
+    const reqRelease = makeDeferred();
+    let calls = 0;
+
+    const delayedTransport = async (_c, _k, _sys, _content, usage) => {
+      calls++;
+      reqStarted.resolve();
+      const payload = await reqRelease.promise;
+      usage.push(2222);
+      return payload;
+    };
+
+    const previewWin = { closed: false, focus() {} };
+    const run = h.ctx.runBackgroundTask({
+      item,
+      pdf,
+      cfg,
+      action: 'paper',
+      windowRef: previewWin,
+      confirmFn: async () => true,
+      transport: delayedTransport,
+    });
+
+    // Wait until the single network call is in-flight
+    await reqStarted.promise;
+    assert.equal(calls, 1, 'Exactly 1 network call should be in flight');
+    assert.equal(mgr.getTask().status, 'running');
+    assert.equal(mgr.isActive(), true);
+    assert.equal(mgr.getTask().phase, 'request');
+
+    // Close preview window and continue in background
+    previewWin.closed = true;
+    assert.equal(mgr.markBackground(run.taskId), true);
+    h.ctx.persistActiveSnapshot();
+    await h.ctx.flushSnapshotQueue();
+
+    const bgTask = mgr.getTask();
+    assert.equal(bgTask.status, 'running', 'Closing preview window must keep background task running');
+    assert.equal(bgTask.backgrounded, true);
+    assert.equal(await h.IOUtils.exists(activeTaskPath), true, 'active-task.json must exist while running in background');
+    const bgSnap = JSON.parse(await h.IOUtils.readUTF8(activeTaskPath));
+    assert.equal(bgSnap.status, 'running');
+    assert.equal(bgSnap.backgrounded, true);
+
+    // Duplicate launch attempt while active MUST be rejected with TASK_ACTIVE and add 0 calls
+    assert.throws(
+      () => h.ctx.runBackgroundTask({
+        item,
+        pdf,
+        cfg,
+        action: 'paper',
+        windowRef: { closed: false, focus() {} },
+        confirmFn: async () => true,
+        transport: delayedTransport,
+      }),
+      err => err && err.code === 'TASK_ACTIVE'
+    );
+    assert.equal(calls, 1, 'Blocked duplicate task must NOT trigger any extra network call');
+    assert.equal(h.savedNotes.length, 0, 'No note may be saved while task is running');
+
+    // Release delayed server response
+    reqRelease.resolve(makeSampleRawV2());
+    await run.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    const doneTask = mgr.getTask();
+    assert.equal(doneTask.status, 'completed', 'Background task must complete after window closed');
+    assert.equal(mgr.isActive(), false);
+    assert.equal(calls, 1, 'Total network calls must remain strictly 1');
+    assert.equal(h.savedNotes.length, 0, 'Background completion must NEVER auto-save a Zotero note');
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false, 'active-task.json must be removed after completion');
+
+    assertNoPercentOrEta(T.formatStatusSummary(doneTask), `Scenario 10 (cache=${cacheEnabled}) completed summary`);
+    assertNoPercentOrEta(T.formatMenuLabel(doneTask), `Scenario 10 (cache=${cacheEnabled}) completed menu`);
+    assert.equal(T.formatMenuLabel(doneTask).includes('已完成（查看预览）'), true);
+
+    if (cacheEnabled) {
+      assert.equal(await h.IOUtils.exists(cachePath), true, 'Cache ON: .json cache file must be written to disk');
+      assert.equal(await h.IOUtils.exists(indexPath), true, 'Cache ON: index.json must be written to disk');
+    } else {
+      assert.equal(await h.IOUtils.exists(cachePath), false, 'Cache OFF: .json cache file MUST NOT be written');
+      assert.equal(await h.IOUtils.exists(indexPath), false, 'Cache OFF: index.json MUST NOT be written');
+    }
+
+    // Reopen preview directly from taskManager.getTask().result with 0 new network calls
+    assert.ok(doneTask.result, `cache=${cacheEnabled}: completed result must stay available in taskManager`);
+    assert.equal(doneTask.result.result.title, makeSampleRawV2().title);
+    const previewHtml = await h.ctx.render(item, pdf, false, doneTask.result, cfg.settings);
+    assert.equal(previewHtml.includes(makeSampleRawV2().title), true);
+    assert.equal(previewHtml.includes('page=3'), true);
+    assert.equal(calls, 1, `cache=${cacheEnabled}: reopening preview must NOT issue any new network call`);
+    assert.equal(h.savedNotes.length, 0, `cache=${cacheEnabled}: previewing must NOT save any note`);
+  }
+
+  console.log('  PASS: Scenario 10');
+}
+
+async function runScenario11() {
+  console.log('Scenario 11: Cancel aborts native request, stops subsequent batches & isolates late responses');
+
+  // 11A: Native request() path with Zotero.HTTP.request + cancellerReceiver + CancelledException
+  {
+    const h = createHarness();
+    const { item, pdf } = h.addPaper({
+      key: 'CANC001A',
+      title: 'Cancel Native HTTP Paper',
+      pdfKey: 'CANC1PDF',
+      pdfBytes: 'CANCEL-NATIVE-HTTP-BYTES',
+      pages: makeRaissiPages(),
+    });
+    const cfg = h.ctx.config(h.ctx.defaults, false);
+    const fp = await h.ctx.targetFile(pdf);
+    const digest = await h.ctx.digestOf(item, pdf, cfg, fp, h.ctx.metaOf(item));
+    const cachePath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', digest + '.json');
+    const pendingPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', digest + '.pending');
+    const indexPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'index.json');
+    const activeTaskPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'active-task.json');
+
+    h.setTestApiKey('DeepSeek', 'sk-test-secret-key-9999999999');
+
+    let httpCalls = 0;
+    let cancellerCalled = false;
+    let capturedOpts = null;
+    const reqStarted = makeDeferred();
+
+    h.setHttpHandler((_method, _url, opts) => {
+      httpCalls++;
+      capturedOpts = opts;
+      reqStarted.resolve();
+      return new Promise((_resolve, reject) => {
+        if (typeof opts?.cancellerReceiver === 'function') {
+          opts.cancellerReceiver(() => {
+            cancellerCalled = true;
+            reject(new h.Zotero.HTTP.CancelledException('Cancelled via cancellerReceiver'));
+          });
+        }
+      });
+    });
+
+    const mgr = h.ctx.getTaskManager();
+    const T = h.ctx.PG_Tasks;
+    // Omit transport and confirmFn so real credentials() + Services.prompt.confirm + request() run
+    const run = h.ctx.runBackgroundTask({
+      item,
+      pdf,
+      cfg,
+      action: 'paper',
+    });
+
+    await reqStarted.promise;
+    assert.equal(httpCalls, 1, 'Native request must fire exactly once');
+    assert.equal(h.confirmCalls.length, 1, 'Confirmation prompt must be invoked before sending');
+    assert.equal(capturedOpts.timeout, 360000);
+    assert.equal(capturedOpts.noRetryOnThrottle, true);
+    assert.equal(capturedOpts.errorDelayMax, 0);
+    assert.deepEqual(plain(capturedOpts.errorDelayIntervals), []);
+
+    // Cancel task while HTTP request is pending
+    assert.equal(mgr.cancelTask(run.taskId, '用户取消原生请求'), true);
+    assert.equal(cancellerCalled, true, 'cancellerReceiver callback MUST be invoked on cancelTask');
+    assert.equal(mgr.isActive(), false, 'Occupancy MUST be released immediately on cancel');
+    assert.equal(mgr.getTask().status, 'cancelled');
+    assert.equal(mgr.getTask().notice.includes('计费'), true, 'Cancelled task must include billing notice');
+    assertNoPercentOrEta(T.formatStatusSummary(mgr.getTask()), 'Scenario 11A cancelled summary');
+    assertNoPercentOrEta(T.formatMenuLabel(mgr.getTask()), 'Scenario 11A cancelled menu');
+
+    await run.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    assert.equal(httpCalls, 1, 'Cancelled native request must NOT retry');
+    assert.equal(mgr.getTask().status, 'cancelled');
+    assert.equal(h.savedNotes.length, 0);
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false, 'active-task.json must be cleaned up');
+    assert.equal(await h.IOUtils.exists(cachePath), false);
+    assert.equal(await h.IOUtils.exists(pendingPath), false);
+    assert.equal(await h.IOUtils.exists(indexPath), false);
+  }
+
+  // 11B: Multi-batch 40 pages cancel on batch 1 + immediate new Task B + late response isolation
+  {
+    const h = createHarness();
+    const paperA = h.addPaper({
+      key: 'CANCM01A',
+      title: 'Multi-batch Cancelled Task A',
+      pdfKey: 'CANCMPA1',
+      pdfBytes: 'MULTI-BATCH-CANCEL-A-BYTES',
+      pages: make40Pages(),
+    });
+    const paperB = h.addPaper({
+      key: 'CANCM01B',
+      title: 'Fresh Task B After Cancel',
+      pdfKey: 'CANCMPB1',
+      pdfBytes: 'FRESH-TASK-B-BYTES',
+      pages: makeRaissiPages(),
+    });
+    const paperC = h.addPaper({
+      key: 'CANCM01C',
+      title: 'Single-batch Cancelled Task C',
+      pdfKey: 'CANCMPC1',
+      pdfBytes: 'SINGLE-BATCH-CANCEL-C-BYTES',
+      pages: makeRaissiPages(),
+    });
+
+    const cfg = h.ctx.config(h.ctx.defaults, false);
+    const fpA = await h.ctx.targetFile(paperA.pdf);
+    const digestA = await h.ctx.digestOf(paperA.item, paperA.pdf, cfg, fpA, h.ctx.metaOf(paperA.item));
+    const partA1 = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', `${digestA}-0-36.part`);
+    const partA2 = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', `${digestA}-36-40.part`);
+    const jsonA = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', `${digestA}.json`);
+    const pendingA = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', `${digestA}.pending`);
+    const indexPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'index.json');
+    const activeTaskPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'active-task.json');
+
+    const mgr = h.ctx.getTaskManager();
+    const batch1StartedA = makeDeferred();
+    const batch1LateResolveA = makeDeferred();
+    let callsA = 0;
+
+    const transportA = async (_c, _k, _sys, _content, usage) => {
+      callsA++;
+      if (callsA === 1) {
+        batch1StartedA.resolve();
+        const res = await batch1LateResolveA.promise;
+        usage.push(9999);
+        return res;
+      }
+      throw Error('Batch 2 or synthesis MUST NEVER be called after Task A cancellation');
+    };
+
+    const runA = h.ctx.runBackgroundTask({
+      item: paperA.item,
+      pdf: paperA.pdf,
+      cfg,
+      action: 'paper',
+      confirmFn: async () => true,
+      transport: transportA,
+    });
+
+    await batch1StartedA.promise;
+    assert.equal(callsA, 1);
+    assert.equal(mgr.isActive(), true);
+
+    // Cancel Task A while batch 1 is still pending
+    assert.equal(mgr.cancelTask(runA.taskId, '取消多批次任务 A'), true);
+    assert.equal(mgr.isActive(), false, 'Cancelling Task A must immediately release occupancy');
+    assert.equal(mgr.getTask().status, 'cancelled');
+    assert.equal(callsA, 1);
+
+    // Immediately start new Task B before Task A's pending Promise settles
+    const reqStartedB = makeDeferred();
+    const reqReleaseB = makeDeferred();
+    let callsB = 0;
+    const transportB = async (_c, _k, _sys, _content, usage) => {
+      callsB++;
+      reqStartedB.resolve();
+      const res = await reqReleaseB.promise;
+      usage.push(1500);
+      return res;
+    };
+
+    const runB = h.ctx.runBackgroundTask({
+      item: paperB.item,
+      pdf: paperB.pdf,
+      cfg,
+      action: 'paper',
+      confirmFn: async () => true,
+      transport: transportB,
+    });
+
+    await reqStartedB.promise;
+    assert.equal(callsB, 1);
+    assert.equal(mgr.getTask().id, runB.taskId);
+    assert.equal(mgr.getTask().status, 'running');
+
+    // Now let cancelled Task A's hung Promise resolve LATE with valid batch-1 payload!
+    batch1LateResolveA.resolve({
+      notes: Array.from({ length: 36 }, (_, idx) => ({
+        page: idx + 1,
+        evidence: `LATE-POLLUTION-BATCH-A page ${idx + 1}`,
+      })),
+    });
+    await runA.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    // Verify Task A's late response did NOT trigger batch 2/synthesis, did NOT write any disk files, and did NOT touch Task B or its active-task.json (B-1)
+    assert.equal(callsA, 1, 'Task A must NEVER send batch 2 or synthesis after late resolve');
+    assert.equal(await h.IOUtils.exists(partA1), false, 'Cancelled Task A late resolve must NOT write batch 1 .part');
+    assert.equal(await h.IOUtils.exists(partA2), false, 'Cancelled Task A late resolve must NOT write batch 2 .part');
+    assert.equal(await h.IOUtils.exists(jsonA), false, 'Cancelled Task A late resolve must NOT write .json');
+    assert.equal(await h.IOUtils.exists(pendingA), false, 'Cancelled Task A late resolve must NOT write .pending');
+    assert.equal(await h.IOUtils.exists(indexPath), false, 'Cancelled Task A late resolve must NOT write index.json');
+    assert.equal(
+      await h.IOUtils.exists(activeTaskPath),
+      true,
+      'B-1: Task A late settle MUST NOT delete active-task.json while Task B is still running'
+    );
+    const snapDuringB = JSON.parse(await h.IOUtils.readUTF8(activeTaskPath));
+    assert.equal(snapDuringB.id, runB.taskId, 'B-1: active-task.json must still belong to active Task B');
+    assert.equal(snapDuringB.status, 'running');
+
+    assert.equal(mgr.getTask().id, runB.taskId, 'Task B must remain the active task');
+    assert.equal(mgr.getTask().status, 'running', 'Task A late resolve must NOT alter Task B status');
+    assert.equal(mgr.isActive(), true);
+    assert.equal(h.savedNotes.length, 0);
+
+    // Complete Task B normally and confirm its result is unpolluted
+    const rawB = { ...makeSampleRawV2(), title: '任务 B 正常中文题名' };
+    reqReleaseB.resolve(rawB);
+    await runB.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    assert.equal(mgr.getTask().id, runB.taskId);
+    assert.equal(mgr.getTask().status, 'completed');
+    assert.equal(mgr.getTask().result.result.title, '任务 B 正常中文题名');
+    assert.equal(callsA, 1);
+    assert.equal(callsB, 1);
+    assert.equal(h.savedNotes.length, 0);
+
+    // Also test late single-batch response arriving while manager stays in cancelled state (no Task B)
+    const fpC = await h.ctx.targetFile(paperC.pdf);
+    const digestC = await h.ctx.digestOf(paperC.item, paperC.pdf, cfg, fpC, h.ctx.metaOf(paperC.item));
+    const jsonC = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', `${digestC}.json`);
+    const pendingC = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', `${digestC}.pending`);
+    const indexBeforeC = await h.IOUtils.readUTF8(indexPath);
+
+    const reqStartedC = makeDeferred();
+    const reqLateResolveC = makeDeferred();
+    let callsC = 0;
+    const runC = h.ctx.runBackgroundTask({
+      item: paperC.item,
+      pdf: paperC.pdf,
+      cfg,
+      action: 'paper',
+      confirmFn: async () => true,
+      transport: async (_c, _k, _sys, _content, usage) => {
+        callsC++;
+        reqStartedC.resolve();
+        const res = await reqLateResolveC.promise;
+        usage.push(777);
+        return res;
+      },
+    });
+
+    await reqStartedC.promise;
+    assert.equal(mgr.cancelTask(runC.taskId, '取消单批次任务 C'), true);
+    assert.equal(mgr.getTask().status, 'cancelled');
+
+    reqLateResolveC.resolve({ ...makeSampleRawV2(), title: 'LATE-POLLUTION-SINGLE-BATCH-C' });
+    await runC.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    assert.equal(callsC, 1);
+    assert.equal(mgr.getTask().status, 'cancelled', 'Late response must NOT turn cancelled task into completed');
+    assert.equal(mgr.getTask().result, null, 'Late response must NOT attach result to cancelled task');
+    assert.equal(await h.IOUtils.exists(jsonC), false, 'Late single-batch response must NOT write .json');
+    assert.equal(await h.IOUtils.exists(pendingC), false, 'Late single-batch response must NOT write .pending');
+    assert.equal(await h.IOUtils.readUTF8(indexPath), indexBeforeC, 'Late single-batch response must NOT modify index.json');
+    assert.equal(h.savedNotes.length, 0);
+  }
+
+  console.log('  PASS: Scenario 11');
+}
+
+async function runScenario12() {
+  console.log('Scenario 12: Timeout (360s) & HTTP 429/500 release occupancy, show reason & NEVER auto-retry');
+
+  const h = createHarness();
+  const { item, pdf } = h.addPaper({
+    key: 'FAIL0001',
+    title: 'Timeout & HTTP Failure Paper',
+    pdfKey: 'FAILPDF1',
+    pdfBytes: 'TIMEOUT-HTTP-FAIL-BYTES',
+    pages: makeRaissiPages(),
+  });
+  const cfg = h.ctx.config(h.ctx.defaults, false);
+  const activeTaskPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'active-task.json');
+  const mgr = h.ctx.getTaskManager();
+  const T = h.ctx.PG_Tasks;
+
+  h.setTestApiKey('DeepSeek', 'sk-test-secret-key-9999999999');
+
+  // 12A: Zotero.HTTP.TimeoutException (360s timeout)
+  {
+    let httpCalls = 0;
+    let capturedTimeout = null;
+    h.setHttpHandler(async (_method, _url, opts) => {
+      httpCalls++;
+      capturedTimeout = opts.timeout;
+      throw new h.Zotero.HTTP.TimeoutException('Timed out after 360000ms');
+    });
+
+    const run = h.ctx.runBackgroundTask({ item, pdf, cfg, action: 'paper' });
+    await run.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    const t = mgr.getTask();
+    assert.equal(httpCalls, 1, 'Timeout MUST make strictly 1 request (zero auto-retry)');
+    assert.equal(capturedTimeout, 360000);
+    assert.equal(t.status, 'timed_out');
+    assert.equal(mgr.isActive(), false, 'Timeout must release occupancy');
+    assert.equal(t.error.includes('超时'), true, 'Timeout error must explain timeout: ' + t.error);
+    assert.equal(t.error.includes('6 分'), true, 'Timeout error must display 6-minute cap: ' + t.error);
+    assert.equal(t.error.includes('计费'), true, 'Timeout error must include billing notice: ' + t.error);
+    assert.equal(t.error.includes('未自动重试'), true, 'Timeout error must state no auto-retry: ' + t.error);
+    assert.equal(t.notice.includes('计费'), true);
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false, 'active-task.json must be cleaned up on timeout');
+    assert.equal(h.savedNotes.length, 0);
+    assertNoPercentOrEta(T.formatStatusSummary(t), 'Scenario 12A timed_out summary');
+    assertNoPercentOrEta(T.formatMenuLabel(t), 'Scenario 12A timed_out menu');
+  }
+
+  // 12B: HTTP 429 directly after timeout (also verifies occupancy was released without dismiss)
+  {
+    let httpCalls = 0;
+    h.setHttpHandler(async () => {
+      httpCalls++;
+      const err = new Error('Too Many Requests');
+      err.status = 429;
+      throw err;
+    });
+
+    const run = h.ctx.runBackgroundTask({ item, pdf, cfg, action: 'paper' });
+    await run.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    const t = mgr.getTask();
+    assert.equal(httpCalls, 1, 'HTTP 429 MUST make strictly 1 request (zero auto-retry)');
+    assert.equal(t.status, 'failed');
+    assert.equal(mgr.isActive(), false, 'HTTP 429 must release occupancy');
+    assert.equal(t.error.includes('HTTP 429'), true, 'Error must state HTTP 429: ' + t.error);
+    assert.equal(t.error.includes('额度或速率受限'), true);
+    assert.equal(t.error.includes('可能已计费'), true);
+    assert.equal(t.error.includes('未自动重试'), true);
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false, 'active-task.json must be cleaned up on HTTP 429');
+    assert.equal(h.savedNotes.length, 0);
+    assertNoPercentOrEta(T.formatStatusSummary(t), 'Scenario 12B HTTP 429 summary');
+    assertNoPercentOrEta(T.formatMenuLabel(t), 'Scenario 12B HTTP 429 menu');
+  }
+
+  // 12C: HTTP 500 directly after HTTP 429, followed by an immediate succeeding task
+  {
+    let httpCalls = 0;
+    h.setHttpHandler(async () => {
+      httpCalls++;
+      const err = new Error('Internal Server Error');
+      err.status = 500;
+      throw err;
+    });
+
+    const run500 = h.ctx.runBackgroundTask({ item, pdf, cfg, action: 'paper' });
+    await run500.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    const t = mgr.getTask();
+    assert.equal(httpCalls, 1, 'HTTP 500 MUST make strictly 1 request (zero auto-retry)');
+    assert.equal(t.status, 'failed');
+    assert.equal(mgr.isActive(), false, 'HTTP 500 must release occupancy');
+    assert.equal(t.error.includes('HTTP 500'), true, 'Error must state HTTP 500: ' + t.error);
+    assert.equal(t.error.includes('可能已计费'), true);
+    assert.equal(t.error.includes('未自动重试'), true);
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false, 'active-task.json must be cleaned up on HTTP 500');
+    assert.equal(h.savedNotes.length, 0);
+    assertNoPercentOrEta(T.formatStatusSummary(t), 'Scenario 12C HTTP 500 summary');
+
+    // Immediately launch a new task to verify lock is fully released
+    let recoveryCalls = 0;
+    h.setHttpHandler(async () => {
+      recoveryCalls++;
+      return makeHttpJsonResponse(makeSampleRawV2(), 1111);
+    });
+    const runOk = h.ctx.runBackgroundTask({ item, pdf, cfg, action: 'paper' });
+    await runOk.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    assert.equal(recoveryCalls, 1);
+    assert.equal(mgr.getTask().status, 'completed');
+    assert.equal(h.savedNotes.length, 0);
+  }
+
+  console.log('  PASS: Scenario 12');
+}
+
+async function runScenario13() {
+  console.log('Scenario 13: Crash & restart recovery (active-task.json + .part / .pending + orphan job-* cleanup)');
+
+  // 13A: 40-page multi-batch crash during batch 2 -> restart recovery -> manual retry reusing batch 1 .part
+  {
+    const h = createHarness();
+    const pages40 = make40Pages();
+    const { item, pdf } = h.addPaper({
+      key: 'CRASH40A',
+      title: 'Forty Page Crash Recovery Paper',
+      pdfKey: 'CRASHPDF',
+      pdfBytes: 'CRASH-RECOVERY-40-PAGES-BYTES',
+      pages: pages40,
+    });
+    const cfg = h.ctx.config(h.ctx.defaults, false);
+    const fp = await h.ctx.targetFile(pdf);
+    const digest = await h.ctx.digestOf(item, pdf, cfg, fp, h.ctx.metaOf(item));
+    const pgDir = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide');
+    const activeTaskPath = h.PathUtils.join(pgDir, 'active-task.json');
+    const part1Path = h.PathUtils.join(pgDir, `${digest}-0-36.part`);
+    const orphanDir = h.PathUtils.join(pgDir, 'job-orphan123');
+    const orphanFile = h.PathUtils.join(orphanDir, '1.jpg64');
+
+    const testSecretKey = 'sk-crash-secret-key-8888888888';
+    h.setTestApiKey('DeepSeek', testSecretKey);
+
+    let run1Calls = 0;
+    const batch2Started = makeDeferred();
+    const batch2HungForever = makeDeferred();
+
+    h.setHttpHandler(async (_method, _url, _opts) => {
+      run1Calls++;
+      if (run1Calls === 1) {
+        return makeHttpJsonResponse({
+          notes: Array.from({ length: 36 }, (_, idx) => ({
+            page: idx + 1,
+            evidence: `Crash-test batch 1 evidence page ${idx + 1}`,
+          })),
+        }, 4000);
+      }
+      batch2Started.resolve();
+      // Never resolves: simulates abrupt process termination while batch 2 is in flight
+      return await batch2HungForever.promise;
+    });
+
+    // Seed an additional orphan temp directory on disk
+    await h.IOUtils.makeDirectory(orphanDir);
+    await h.IOUtils.writeUTF8(orphanFile, FAKE_JPEG_DATA_URI);
+
+    // Start run 1 (native request() path so real API key & payload flow through)
+    h.ctx.runBackgroundTask({ item, pdf, cfg, action: 'paper' });
+    await batch2Started.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    assert.equal(run1Calls, 2, 'Run 1 should finish batch 1 and hang in batch 2');
+    assert.equal(await h.IOUtils.exists(part1Path), true, 'Batch 1 .part must exist on disk before crash');
+    assert.equal(await h.IOUtils.exists(activeTaskPath), true, 'active-task.json must exist on disk before crash');
+    assert.equal(await h.IOUtils.exists(orphanDir), true);
+
+    // Strictly verify active-task.json contains ZERO secrets, page texts, page images, or request bodies
+    const rawSnapText = await h.IOUtils.readUTF8(activeTaskPath);
+    assert.equal(rawSnapText.includes(testSecretKey), false, 'active-task.json MUST NOT contain API key');
+    assert.equal(/\bsk-[A-Za-z0-9_-]{8,}/.test(rawSnapText), false, 'active-task.json MUST NOT contain any sk- API key');
+    assert.equal(/Bearer\s+\S+/i.test(rawSnapText), false, 'active-task.json MUST NOT contain Bearer token');
+    assert.equal(rawSnapText.includes('PDF Page 1 detailed text'), false, 'active-task.json MUST NOT contain PDF text');
+    assert.equal(rawSnapText.includes('data:image/jpeg'), false, 'active-task.json MUST NOT contain page image data');
+    assert.equal(rawSnapText.includes('image_url'), false, 'active-task.json MUST NOT contain request image_url blocks');
+    const parsedSnap = JSON.parse(rawSnapText);
+    for (const forbidden of ['apiKey', 'key', 'password', 'pageTexts', 'images', 'messages', 'body', 'prompt', 'raw', 'result']) {
+      assert.equal(Object.hasOwn(parsedSnap, forbidden), false, `active-task.json MUST NOT contain field: ${forbidden}`);
+    }
+    assert.equal(parsedSnap.status, 'running');
+    assert.equal(parsedSnap.phase, 'request');
+    assert.deepEqual(plain(parsedSnap.ranges), [[0, 36], [36, 40]]);
+
+    // Simulate Zotero restart: resetTaskManager() + recoverInterruptedTask() with HTTP strictly blocked!
+    let restartHttpCalls = 0;
+    h.setHttpHandler(async () => {
+      restartHttpCalls++;
+      throw Error('Restart recovery MUST NOT issue any network request');
+    });
+
+    const mgrAfterRestart = h.ctx.resetTaskManager();
+    const T = h.ctx.PG_Tasks;
+    const restored = await h.ctx.recoverInterruptedTask();
+
+    assert.equal(restartHttpCalls, 0, 'recoverInterruptedTask MUST make 0 network calls');
+    assert.ok(restored, 'recoverInterruptedTask must return restored interrupted task');
+    assert.equal(restored.status, 'interrupted');
+    assert.equal(mgrAfterRestart.isActive(), false, 'Interrupted state must NOT hold active lock');
+    assert.equal(restored.interruptedInfo.reusableParts, 1);
+    assert.equal(restored.interruptedInfo.totalParts, 2);
+    assert.equal(restored.interruptedInfo.reusablePages, 36);
+    assert.equal(restored.interruptedInfo.totalPages, 40);
+    assert.equal(restored.interruptedInfo.remainingCalls, 2);
+    assert.equal(restored.interruptedInfo.hasPending, false);
+    assert.equal(restored.retryPlan.estimatedCalls, 2);
+    assert.equal(restored.retryPlan.scope.includes('40 页'), true, 'retryPlan scope must mention page count: ' + restored.retryPlan.scope);
+    assert.equal(restored.retryPlan.scope.includes('1 批'), true, 'retryPlan scope must mention reusable batch: ' + restored.retryPlan.scope);
+    assert.equal(restored.retryPlan.description.includes('2 次请求'), true, 'retryPlan description must state 2 estimated calls: ' + restored.retryPlan.description);
+    assert.equal(await h.IOUtils.exists(orphanDir), false, 'Orphan job-orphan123/ directory MUST be cleaned up');
+    assert.equal(await h.IOUtils.exists(orphanFile), false, 'Files inside orphan directory MUST be cleaned up');
+    const remainingChildren = await h.IOUtils.getChildren(pgDir);
+    assert.equal(
+      remainingChildren.some(p => /^job-/.test(p.split('/').pop())),
+      false,
+      'No orphan job-* directories should remain after recovery: ' + JSON.stringify(remainingChildren)
+    );
+    assert.equal(h.savedNotes.length, 0);
+    assertNoPercentOrEta(T.formatStatusSummary(restored), 'Scenario 13A interrupted summary');
+    assertNoPercentOrEta(T.formatMenuLabel(restored), 'Scenario 13A interrupted menu');
+
+    // Manual retry by user: must reuse batch 1 .part and make ONLY 2 requests (batch 2 + synthesis)
+    let retryCalls = 0;
+    let synthesisPageCount = 0;
+    let confirmSawCalls = null;
+
+    const retryRun = h.ctx.runBackgroundTask({
+      item,
+      pdf,
+      cfg,
+      action: 'paper',
+      fresh: false,
+      reuseParts: true,
+      confirmFn: async info => {
+        confirmSawCalls = info.calls;
+        return true;
+      },
+      transport: async (_c, _k, _sys, content, usage) => {
+        retryCalls++;
+        usage.push(1800);
+        if (retryCalls === 1) {
+          return {
+            notes: [37, 38, 39, 40].map(p => ({
+              page: p,
+              evidence: `Retry batch 2 evidence page ${p}`,
+            })),
+          };
+        }
+        const parsed = JSON.parse(content);
+        synthesisPageCount = parsed.pageNotes.length;
+        return {
+          paperType: 'numerical',
+          title: '重启恢复后合并完成的 40 页论文',
+          abstract: '复用第 1 批缓存并补齐第 2 批后的摘要译文。',
+          focus: '验证重启恢复与批次复用。',
+          mechanism: '复用 36 页本地证据后仅补跑 4 页与汇总。',
+          features: ['仅 2 次请求完成恢复'],
+          route: [],
+          visuals: [
+            { kind: 'equation', label: '式 (3)–(4)', page: 99, anchor: '(3)–(4)', why: '第 3 页方程' },
+            { kind: 'table', label: 'Table B.1', page: 1, anchor: 'Table B.1', why: '第 38 页附录表' },
+          ],
+          questions: ['第 38 页稳定性如何？'],
+        };
+      },
+    });
+
+    await retryRun.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    assert.equal(confirmSawCalls, 2, 'Manual retry confirmation must show 2 estimated calls');
+    assert.equal(retryCalls, 2, 'Manual retry must reuse batch 1 .part and make ONLY 2 calls (batch 2 + synthesis)');
+    assert.equal(synthesisPageCount, 40, 'Synthesis must combine all 40 page notes (36 reused + 4 newly fetched)');
+    assert.equal(mgrAfterRestart.getTask().status, 'completed');
+    assert.equal(mgrAfterRestart.getTask().result.result.visuals[0].page, 3);
+    assert.equal(mgrAfterRestart.getTask().result.result.visuals[1].page, 38);
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false, 'active-task.json must be removed after retry completes');
+    assert.equal(h.savedNotes.length, 0, 'Manual retry completion must NOT auto-save any note');
+  }
+
+  // 13B: .pending crash & restart recovery -> hasPending=true, remainingCalls=0 -> manual recovery makes 0 calls
+  {
+    const h = createHarness();
+    const { item, pdf } = h.addPaper({
+      key: 'CRASHPND',
+      title: 'Pending Crash Recovery Paper',
+      pdfKey: 'CRASHPPF',
+      pdfBytes: 'CRASH-PENDING-RECOVERY-BYTES',
+      pages: makeRaissiPages(),
+    });
+    const cfg = h.ctx.config(h.ctx.defaults, false);
+    const fp = await h.ctx.targetFile(pdf);
+    const digest = await h.ctx.digestOf(item, pdf, cfg, fp, h.ctx.metaOf(item));
+    const pgDir = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide');
+    const activeTaskPath = h.PathUtils.join(pgDir, 'active-task.json');
+    const pendingPath = h.PathUtils.join(pgDir, `${digest}.pending`);
+    const cachePath = h.PathUtils.join(pgDir, `${digest}.json`);
+    const orphanDir = h.PathUtils.join(pgDir, 'job-orphanPending9');
+
+    await h.IOUtils.makeDirectory(pgDir);
+    await h.IOUtils.makeDirectory(orphanDir);
+    await h.IOUtils.writeUTF8(h.PathUtils.join(orphanDir, '1.jpg64'), FAKE_JPEG_DATA_URI);
+    await h.IOUtils.writeUTF8(
+      pendingPath,
+      JSON.stringify({
+        digest,
+        raw: makeSampleRawV2(),
+        count: 10,
+        usage: [2048],
+        pageTexts: makeRaissiPages(),
+        parts: 1,
+      })
+    );
+    await h.IOUtils.writeUTF8(
+      activeTaskPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'task-9',
+        status: 'running',
+        itemKey: item.key,
+        itemID: item.id,
+        libraryID: item.libraryID,
+        itemTitle: item.getField('title'),
+        pdfKey: pdf.key,
+        pdfID: pdf.id,
+        pdfName: pdf.attachmentFilename,
+        action: 'paper',
+        phase: 'parse',
+        digest,
+        model: cfg.model,
+        provider: cfg.provider,
+        full: true,
+        review: false,
+        cacheEnabled: true,
+        backgrounded: false,
+        ranges: [[0, 10]],
+        totalParts: 1,
+        totalPages: 10,
+        startedAt: 1700000000000,
+        updatedAt: 1700000015000,
+        lastMessage: '正在解析返回并核对页码锚点…',
+      })
+    );
+
+    let netCalls = 0;
+    const neverCalledTransport = async () => {
+      netCalls++;
+      throw Error('Pending recovery MUST make 0 network requests');
+    };
+    h.setHttpHandler(neverCalledTransport);
+
+    const mgr = h.ctx.resetTaskManager();
+    const T = h.ctx.PG_Tasks;
+    const restored = await h.ctx.recoverInterruptedTask();
+
+    assert.equal(netCalls, 0);
+    assert.ok(restored);
+    assert.equal(restored.status, 'interrupted');
+    assert.equal(restored.interruptedInfo.hasPending, true);
+    assert.equal(restored.interruptedInfo.remainingCalls, 0);
+    assert.equal(restored.retryPlan.estimatedCalls, 0);
+    assert.equal(restored.retryPlan.requiresNetwork, false);
+    assert.equal(await h.IOUtils.exists(orphanDir), false, 'Orphan job dir must be cleaned on pending restart');
+    assert.equal(T.formatMenuLabel(restored).includes('可离线恢复'), true);
+    assertNoPercentOrEta(T.formatStatusSummary(restored), 'Scenario 13B pending interrupted summary');
+    assertNoPercentOrEta(T.formatMenuLabel(restored), 'Scenario 13B pending interrupted menu');
+    assert.equal(h.savedNotes.length, 0);
+
+    // User manually recovers from .pending even if an older digest.json also exists -> strictly 0 network calls (M-4)
+    await h.IOUtils.writeUTF8(
+      cachePath,
+      JSON.stringify({
+        cacheVersion: 2,
+        digest,
+        model: cfg.model,
+        provider: cfg.provider,
+        itemKey: item.key,
+        pdfKey: pdf.key,
+        review: false,
+        parts: 1,
+        count: 10,
+        result: { ...makeSampleRawV2(), title: 'OLD-STALE-JSON-TITLE' },
+        pageTexts: makeRaissiPages(),
+      })
+    );
+    const recRun = h.ctx.runBackgroundTask({
+      item,
+      pdf,
+      cfg,
+      action: 'paper',
+      fresh: false,
+      preferPending: true,
+      transport: neverCalledTransport,
+    });
+    await recRun.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    assert.equal(netCalls, 0, 'Manual .pending recovery must make strictly 0 network calls');
+    assert.equal(mgr.getTask().status, 'completed');
+    assert.equal(mgr.getTask().result.result.title, makeSampleRawV2().title, 'M-4: preferPending must recover .pending instead of stale .json');
+    assert.equal(mgr.getTask().result.result.visuals.find(v => v.anchor === '(3)–(4)').page, 3);
+    assert.equal(await h.IOUtils.exists(cachePath), true, 'Recovered result must be persisted to .json');
+    assert.equal(await h.IOUtils.exists(pendingPath), false, '.pending must be cleaned up after recovery');
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false, 'active-task.json must be cleaned up');
+    assert.equal(h.savedNotes.length, 0);
+  }
+
+  // 13C: Partial refresh (partial:visuals) & cacheEnabled=false crash recovery MUST NOT probe full-guide .part/.pending (H-1)
+  {
+    const h = createHarness();
+    const pages40 = make40Pages();
+    const { item, pdf } = h.addPaper({
+      key: 'CRASHPV1',
+      title: 'Partial Visuals & No-Cache Crash Paper',
+      pdfKey: 'CRASHPVP',
+      pdfBytes: 'CRASH-PARTIAL-VISUALS-40-BYTES',
+      pages: pages40,
+    });
+    const cfg = h.ctx.config(h.ctx.defaults, false);
+    const fp = await h.ctx.targetFile(pdf);
+    const digest = await h.ctx.digestOf(item, pdf, cfg, fp, h.ctx.metaOf(item));
+    const pgDir = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide');
+    const activeTaskPath = h.PathUtils.join(pgDir, 'active-task.json');
+    const part1Path = h.PathUtils.join(pgDir, `${digest}-0-36.part`);
+    const pendingPath = h.PathUtils.join(pgDir, `${digest}.pending`);
+
+    await h.IOUtils.makeDirectory(pgDir);
+    // Seed BOTH valid full-guide .part AND .pending files on disk for the same digest!
+    await h.IOUtils.writeUTF8(
+      part1Path,
+      JSON.stringify(Array.from({ length: 36 }, (_, idx) => ({ page: idx + 1, evidence: `Full batch 1 p${idx + 1}` })))
+    );
+    await h.IOUtils.writeUTF8(
+      pendingPath,
+      JSON.stringify({ digest, raw: makeSampleRawV2(), count: 40, usage: [1000], pageTexts: pages40, parts: 2 })
+    );
+
+    // Case 1: partial:visuals interrupted snapshot
+    await h.IOUtils.writeUTF8(
+      activeTaskPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'task-21',
+        status: 'running',
+        itemKey: item.key,
+        itemID: item.id,
+        libraryID: item.libraryID,
+        itemTitle: item.getField('title'),
+        pdfKey: pdf.key,
+        pdfID: pdf.id,
+        pdfName: pdf.attachmentFilename,
+        action: 'partial:visuals',
+        phase: 'request',
+        digest,
+        model: cfg.model,
+        provider: cfg.provider,
+        full: true,
+        review: false,
+        cacheEnabled: true,
+        backgrounded: false,
+        ranges: [[0, 36], [36, 40]],
+        totalParts: 2,
+        totalPages: 40,
+        startedAt: 1700000000000,
+        updatedAt: 1700000020000,
+        lastMessage: '等待服务端响应（局部刷新） · 请求 1 / 3',
+      })
+    );
+
+    h.ctx.resetTaskManager();
+    const restoredPartial = await h.ctx.recoverInterruptedTask();
+    assert.ok(restoredPartial);
+    assert.equal(restoredPartial.status, 'interrupted');
+    assert.equal(restoredPartial.interruptedInfo.hasPending, false, 'H-1: partial:visuals must NOT report full-guide .pending');
+    assert.equal(restoredPartial.interruptedInfo.reusableParts, 0, 'H-1: partial:visuals must NOT report full-guide .part reuse');
+    assert.equal(restoredPartial.interruptedInfo.reusablePages, 0);
+    assert.equal(restoredPartial.interruptedInfo.remainingCalls, 3, 'H-1: 2 batches + 1 synthesis = 3 calls');
+    assert.equal(restoredPartial.retryPlan.estimatedCalls, 3);
+    assert.equal(restoredPartial.retryPlan.requiresNetwork, true);
+
+    // Case 2: cacheEnabled = false interrupted snapshot
+    await h.IOUtils.writeUTF8(
+      activeTaskPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'task-22',
+        status: 'running',
+        itemKey: item.key,
+        itemID: item.id,
+        libraryID: item.libraryID,
+        itemTitle: item.getField('title'),
+        pdfKey: pdf.key,
+        pdfID: pdf.id,
+        pdfName: pdf.attachmentFilename,
+        action: 'paper',
+        phase: 'request',
+        digest,
+        model: cfg.model,
+        provider: cfg.provider,
+        full: true,
+        review: false,
+        cacheEnabled: false,
+        backgrounded: false,
+        ranges: [[0, 36], [36, 40]],
+        totalParts: 2,
+        totalPages: 40,
+        startedAt: 1700000000000,
+        updatedAt: 1700000025000,
+        lastMessage: '等待服务端响应 · 请求 2 / 3',
+      })
+    );
+
+    h.ctx.resetTaskManager();
+    const restoredNoCache = await h.ctx.recoverInterruptedTask();
+    assert.ok(restoredNoCache);
+    assert.equal(restoredNoCache.status, 'interrupted');
+    assert.equal(restoredNoCache.interruptedInfo.hasPending, false, 'H-1: cacheEnabled=false must NOT report .pending');
+    assert.equal(restoredNoCache.interruptedInfo.reusableParts, 0, 'H-1: cacheEnabled=false must NOT report .part reuse');
+    assert.equal(restoredNoCache.interruptedInfo.reusablePages, 0);
+    assert.equal(restoredNoCache.interruptedInfo.remainingCalls, 3, 'H-1: cacheEnabled=false 2 batches + 1 synthesis = 3 calls');
+    assert.equal(restoredNoCache.retryPlan.estimatedCalls, 3);
+  }
+
+  console.log('  PASS: Scenario 13');
+}
+
+async function runScenario14() {
+  console.log('Scenario 14: Progress honesty check (page counts, request index/total/waited/timeout, zero % or ETA)');
+
+  const h = createHarness();
+  const pages40 = make40Pages();
+  const { item, pdf } = h.addPaper({
+    key: 'HONEST01',
+    title: 'Honest Progress Verification Paper',
+    pdfKey: 'HONESTPF',
+    pdfBytes: 'HONEST-PROGRESS-40-PAGES-BYTES',
+    pages: pages40,
+  });
+
+  // Enable embedCrops so we also verify crop phase page progress
+  const cfg = h.ctx.config(h.ctx.defaults.replace('嵌入关键原图=关闭', '嵌入关键原图=开启'), false);
+  let fakeNow = 1700000000000;
+  const mgr = h.ctx.resetTaskManager({ now: () => fakeNow });
+  const T = h.ctx.PG_Tasks;
+
+  const allCapturedTexts = [];
+  const statusMessages = [];
+  const summaryMessages = [];
+  const menuMessages = [];
+
+  const recordText = (bucket, text, label) => {
+    if (typeof text !== 'string' || !text) return;
+    bucket.push(text);
+    allCapturedTexts.push({ label, text });
+    assertNoPercentOrEta(text, label);
+  };
+
+  // Check idle state first
+  const idleSummary = T.formatStatusSummary(mgr.getTask(), fakeNow);
+  const idleMenu = h.ctx.formatTaskMenuLabel(mgr.getTask(), fakeNow);
+  const idleParent = h.ctx.getParentMenuLabel(mgr.getTask());
+  assert.equal(idleMenu, '任务状态：空闲');
+  assert.equal(idleSummary.includes('空闲'), true);
+  assert.equal(idleParent, 'PaperGuide');
+  recordText(summaryMessages, idleSummary, 'idle summary');
+  recordText(menuMessages, idleMenu, 'idle menu');
+  recordText(menuMessages, idleParent, 'idle parent menu');
+
+  const unsub = mgr.subscribe((view, ev) => {
+    fakeNow += 500;
+    const summary = T.formatStatusSummary(view, fakeNow);
+    const menu = h.ctx.formatTaskMenuLabel(view, fakeNow);
+    const parent = h.ctx.getParentMenuLabel(view);
+    recordText(summaryMessages, summary, `sub(${ev.type}) summary`);
+    recordText(menuMessages, menu, `sub(${ev.type}) menu`);
+    recordText(menuMessages, parent, `sub(${ev.type}) parent menu`);
+    if (view?.lastMessage) recordText(statusMessages, view.lastMessage, `sub(${ev.type}) lastMessage`);
+    if (view?.retryPlan?.description) recordText(statusMessages, view.retryPlan.description, `sub(${ev.type}) retryPlan`);
+
+    // When waiting on server, also sample elapsed wait times (+12s and +75s)
+    if (view?.phase === 'request' && view.requestProgress) {
+      const t12 = view.requestProgress.startedAt + 12000;
+      const t75 = view.requestProgress.startedAt + 75000;
+      recordText(summaryMessages, T.formatStatusSummary(view, t12), `request ${view.requestProgress.current}/${view.requestProgress.total} +12s summary`);
+      recordText(menuMessages, h.ctx.formatTaskMenuLabel(view, t12), `request ${view.requestProgress.current}/${view.requestProgress.total} +12s menu`);
+      recordText(summaryMessages, T.formatStatusSummary(view, t75), `request ${view.requestProgress.current}/${view.requestProgress.total} +75s summary`);
+      recordText(menuMessages, h.ctx.formatTaskMenuLabel(view, t75), `request ${view.requestProgress.current}/${view.requestProgress.total} +75s menu`);
+    }
+  });
+
+  let calls = 0;
+  const run = h.ctx.runBackgroundTask({
+    item,
+    pdf,
+    cfg,
+    action: 'paper',
+    confirmFn: async () => true,
+    onStatus: msg => recordText(statusMessages, msg, 'onStatus'),
+    transport: async (_c, _k, _sys, _content, usage) => {
+      calls++;
+      usage.push(1500);
+      if (calls === 1) {
+        return { notes: Array.from({ length: 36 }, (_, idx) => ({ page: idx + 1, evidence: `p${idx + 1}` })) };
+      }
+      if (calls === 2) {
+        return { notes: [37, 38, 39, 40].map(p => ({ page: p, evidence: `p${p}` })) };
+      }
+      return {
+        paperType: 'numerical',
+        title: '进度诚实性测试论文',
+        abstract: '验证提取按页显示与服务端等待显示。',
+        focus: '全程不含百分比与预计剩余时间。',
+        mechanism: '展示真实页数、请求序号、等待时长和超时上限。',
+        features: ['无虚假进度条'],
+        route: [],
+        visuals: [
+          { kind: 'equation', label: '式 (3)–(4)', page: 3, anchor: '(3)–(4)', why: '第 3 页方程', bbox: [100, 100, 900, 400] },
+          { kind: 'table', label: 'Table B.1', page: 38, anchor: 'Table B.1', why: '第 38 页附录表', bbox: [100, 100, 900, 400] },
+        ],
+        questions: ['是否存在虚假百分比？'],
+      };
+    },
+  });
+
+  await run.promise;
+  await h.ctx.flushSnapshotQueue();
+  unsub();
+
+  assert.equal(calls, 3, '40-page fresh run must make 3 calls (2 batches + 1 synthesis)');
+  assert.equal(mgr.getTask().status, 'completed');
+  assert.equal(h.savedNotes.length, 0, 'Must never save notes automatically');
+
+  // 1. Extract/render phase shows page-by-page progress (1 / 40 页 ... 40 / 40 页)
+  assert.equal(summaryMessages.some(s => s.includes('1 / 40 页')), true, 'Extract summary must show 1 / 40 页');
+  assert.equal(summaryMessages.some(s => s.includes('40 / 40 页')), true, 'Extract summary must show 40 / 40 页');
+  assert.equal(menuMessages.some(s => s.includes('1/40 页')), true, 'Extract menu must show 1/40 页');
+  assert.equal(menuMessages.some(s => s.includes('40/40 页')), true, 'Extract menu must show 40/40 页');
+
+  // 2. Local crop phase shows page-by-page progress (1 / 2 页, 2 / 2 页)
+  assert.equal(summaryMessages.some(s => s.includes('本地裁切关键原图 1 / 2 页')), true, 'Crop summary must show 1 / 2 页');
+  assert.equal(summaryMessages.some(s => s.includes('本地裁切关键原图 2 / 2 页')), true, 'Crop summary must show 2 / 2 页');
+
+  // 3. Server waiting phase shows request index, total calls, waited duration, and timeout cap
+  for (const reqIdx of [1, 2, 3]) {
+    assert.equal(
+      summaryMessages.some(s =>
+        s.includes(`请求 ${reqIdx} / 3`) &&
+        s.includes('本次已等待 12 秒') &&
+        s.includes('超时上限 6 分')
+      ),
+      true,
+      `Request ${reqIdx}/3 summary must include index/total, waited duration (12 秒), and timeout cap (6 分)`
+    );
+    assert.equal(
+      summaryMessages.some(s =>
+        s.includes(`请求 ${reqIdx} / 3`) &&
+        s.includes('本次已等待 1 分 15 秒') &&
+        s.includes('超时上限 6 分')
+      ),
+      true,
+      `Request ${reqIdx}/3 summary must format multi-minute wait duration (1 分 15 秒)`
+    );
+    assert.equal(
+      menuMessages.some(s =>
+        s.includes(`请求 ${reqIdx}/3`) &&
+        s.includes('已等 12 秒') &&
+        s.includes('上限 6 分')
+      ),
+      true,
+      `Request ${reqIdx}/3 menu must include index/total, waited duration, and timeout cap`
+    );
+  }
+
+  // 4. Confirm substantial sample size was verified with zero % and zero ETA
+  assert.ok(allCapturedTexts.length >= 100, `Expected >= 100 captured status/menu strings, got ${allCapturedTexts.length}`);
+  for (const { label, text } of allCapturedTexts) {
+    assertNoPercentOrEta(text, label);
+  }
+
+  console.log('  PASS: Scenario 14');
+}
+
 (async () => {
   await runScenario1And2();
   await runScenario3();
@@ -1154,7 +2370,12 @@ async function runScenario9() {
   await runScenario7();
   await runScenario8();
   await runScenario9();
-  console.log('workflow-test: ALL 9 scenarios passed!');
+  await runScenario10();
+  await runScenario11();
+  await runScenario12();
+  await runScenario13();
+  await runScenario14();
+  console.log('workflow-test: ALL 14 scenarios passed!');
 })().catch(err => {
   console.error('workflow-test FAILED:', err);
   process.exitCode = 1;
