@@ -258,7 +258,11 @@
       segments.push('《' + title + '》');
       if (task.phase === PHASES.REQUEST && task.requestProgress) {
         segments.push(formatRequestProgress(task.requestProgress, nowMs));
-      } else if (task.pageProgress && task.pageProgress.total > 0) {
+      } else if (
+        (task.phase === PHASES.EXTRACT || task.phase === PHASES.CROP) &&
+        task.pageProgress &&
+        task.pageProgress.total > 0
+      ) {
         segments.push(formatPageProgress(task.pageProgress));
       } else {
         segments.push(phaseLabel);
@@ -327,7 +331,11 @@
           '/上限 ' + formatDuration(timeoutMs)
         );
       }
-      if (task.pageProgress && task.pageProgress.total > 0) {
+      if (
+        (task.phase === PHASES.EXTRACT || task.phase === PHASES.CROP) &&
+        task.pageProgress &&
+        task.pageProgress.total > 0
+      ) {
         const cur = Math.min(task.pageProgress.total, toNonNegInt(task.pageProgress.current, 0));
         return '进行中：' + title + ' · ' + cur + '/' + task.pageProgress.total + ' 页';
       }
@@ -378,20 +386,33 @@
   function buildRetryPlan(params) {
     const p = params && typeof params === 'object' ? params : {};
     const action = str(p.action) ? p.action.trim() : ACTIONS.PAPER;
+    const isPartial = action.startsWith('partial:');
     const full = p.full !== undefined ? Boolean(p.full) : true;
-    const hasPending = Boolean(p.hasPending);
+    const hasPending = isPartial ? false : Boolean(p.hasPending);
     const totalParts = toNonNegInt(p.totalParts, 0);
-    const reusableParts = Math.min(totalParts || toNonNegInt(p.reusableParts, 0), toNonNegInt(p.reusableParts, 0));
+    const reusableParts = isPartial
+      ? 0
+      : Math.min(totalParts || toNonNegInt(p.reusableParts, 0), toNonNegInt(p.reusableParts, 0));
     const totalPages = toNonNegInt(p.totalPages, 0);
-    const reusablePages = totalPages > 0
-      ? Math.min(totalPages, toNonNegInt(p.reusablePages, 0))
-      : toNonNegInt(p.reusablePages, 0);
+    const reusablePages = isPartial
+      ? 0
+      : (totalPages > 0
+          ? Math.min(totalPages, toNonNegInt(p.reusablePages, 0))
+          : toNonNegInt(p.reusablePages, 0));
 
     let estimatedCalls = null;
     if (action === ACTIONS.RELAYOUT || hasPending) {
       estimatedCalls = 0;
     } else if (action === ACTIONS.PARTIAL_TRANSLATION || action === ACTIONS.PARTIAL_GUIDE) {
       estimatedCalls = 1;
+    } else if (action === ACTIONS.PARTIAL_VISUALS) {
+      if (totalParts > 1) {
+        estimatedCalls = totalParts + 1;
+      } else if (totalParts === 1) {
+        estimatedCalls = 1;
+      } else if (Number.isInteger(p.fallbackCalls) && p.fallbackCalls > 0) {
+        estimatedCalls = p.fallbackCalls;
+      }
     } else if (!full) {
       estimatedCalls = 1;
     } else if (totalParts > 1) {
@@ -412,6 +433,16 @@
       scope = '题名与摘要译文';
     } else if (action === ACTIONS.PARTIAL_GUIDE) {
       scope = full && totalPages > 0 ? '题名、摘要与 ' + totalPages + ' 页正文文字层' : '题名与摘要';
+    } else if (action === ACTIONS.PARTIAL_VISUALS) {
+      if (totalParts > 1) {
+        scope = totalPages > 0
+          ? totalPages + ' 页正文及页图（分 ' + totalParts + ' 批重析图表公式）'
+          : '共 ' + totalParts + ' 批重析图表公式';
+      } else if (totalPages > 0) {
+        scope = totalPages + ' 页正文及页图（重析图表公式）';
+      } else {
+        scope = '正文及页图（重析图表公式，待重新检查页数）';
+      }
     } else if (!full) {
       scope = '仅题名与摘要';
     } else if (totalParts > 1) {
@@ -532,12 +563,15 @@
 
     const nowMs = typeof now === 'number' && Number.isFinite(now) ? now : Date.now();
     const probe = probePartsResult && typeof probePartsResult === 'object' ? probePartsResult : {};
+    const action = str(snapshot.action) ? snapshot.action.trim() : ACTIONS.PAPER;
+    const cacheEnabled = snapshot.cacheEnabled !== undefined ? Boolean(snapshot.cacheEnabled) : true;
+    const allowArtifacts = cacheEnabled && action !== ACTIONS.RELAYOUT && !action.startsWith('partial:');
     const ranges = normalizeRanges(snapshot.ranges);
-    const hasPending = Boolean(probe.hasPending);
+    const hasPending = allowArtifacts ? Boolean(probe.hasPending) : false;
 
     // Build normalized per-part status list matching snapshot ranges & probe parts.
     const probeByRange = new Map();
-    const probePartsRaw = Array.isArray(probe.parts) ? probe.parts : [];
+    const probePartsRaw = allowArtifacts && Array.isArray(probe.parts) ? probe.parts : [];
     for (const entry of probePartsRaw) {
       if (!entry) continue;
       let a, b, validFlag, pages;
@@ -612,21 +646,20 @@
     );
 
     const validPartsList = parts.filter(p => p.valid);
-    let reusableParts = validPartsList.length;
-    if (reusableParts === 0 && Number.isInteger(probe.reusableParts) && probe.reusableParts > 0) {
+    let reusableParts = allowArtifacts ? validPartsList.length : 0;
+    if (allowArtifacts && reusableParts === 0 && Number.isInteger(probe.reusableParts) && probe.reusableParts > 0) {
       reusableParts = totalPartsFromData > 0
         ? Math.min(totalPartsFromData, probe.reusableParts)
         : probe.reusableParts;
     }
 
-    let reusablePages = validPartsList.reduce((acc, p) => acc + p.pages, 0);
-    if (reusablePages === 0 && Number.isInteger(probe.reusablePages) && probe.reusablePages > 0) {
+    let reusablePages = allowArtifacts ? validPartsList.reduce((acc, p) => acc + p.pages, 0) : 0;
+    if (allowArtifacts && reusablePages === 0 && Number.isInteger(probe.reusablePages) && probe.reusablePages > 0) {
       reusablePages = totalPages > 0
         ? Math.min(totalPages, probe.reusablePages)
         : probe.reusablePages;
     }
 
-    const action = str(snapshot.action) ? snapshot.action.trim() : ACTIONS.PAPER;
     const full = snapshot.full !== undefined ? Boolean(snapshot.full) : true;
     const fallbackCalls = snapshot.requestProgress && snapshot.requestProgress.total > 0
       ? toNonNegInt(snapshot.requestProgress.total, 0)
@@ -1082,6 +1115,13 @@
     function setPhase(taskId, phase, message, extraPatch) {
       const nextPatch = { ...(extraPatch && typeof extraPatch === 'object' ? extraPatch : {}), phase };
       if (str(message)) nextPatch.lastMessage = message;
+      if (
+        phase !== PHASES.EXTRACT &&
+        phase !== PHASES.CROP &&
+        !Object.hasOwn(nextPatch, 'pageProgress')
+      ) {
+        nextPatch.pageProgress = null;
+      }
       if (phase === PHASES.CONFIRM && !nextPatch.status) {
         nextPatch.status = STATES.CONFIRMING;
       } else if (

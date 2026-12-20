@@ -46,6 +46,7 @@ static_files = (
     'lib/prompts.js',
     'lib/parse.js',
     'lib/render.js',
+    'lib/tasks.js',
 )
 with zipfile.ZipFile(p / 'extensions/paperguide@local.zotero.xpi', 'w', zipfile.ZIP_DEFLATED) as z:
     for rel in static_files:
