@@ -1,0 +1,13 @@
+const vm=require('vm'),fs=require('fs'),assert=require('node:assert/strict')
+vm.runInNewContext(fs.readFileSync("src/bootstrap.js","utf8")+`
+const a=clean({result:{中文题名:'题目',论文定位:'定位',关注点:[{title:'要点',why:'原因'}]}},[])
+assert.equal(a.features[0],'要点　原因')
+assert.equal(a.title,'题目')
+assert.equal(a.focus,'定位')
+assert.equal(clean({features:'关注点'},[]).features[0],'关注点')
+assert.equal(clean({title:'题名',abstract:'译文'},[]).abstract,'译文')
+assert.throws(()=>clean({error:'no response'},[]))
+assert.equal(clean({data:{focus:{text:'定位'},features:['甲','乙']}},[]).focus,'定位')
+assert.equal(clean({features:[{label:'A',description:'B'}],visuals:[{label:'x',why:'y',page:5,verified:true}]},[]).visuals[0].verified,false)
+console.log('response tests OK')
+`,{assert,console})

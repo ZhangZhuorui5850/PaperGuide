@@ -1,0 +1,30 @@
+# PaperGuide · Zotero 论文阅读助手
+
+选中一篇论文，在 Zotero 里生成能跳回原文、可以继续手写的双语子笔记。AI 负责帮助读者理解研究问题、方法和证据，读者自己完成判断与总结。
+
+**当前基线为 0.1.1 个人测试版**。已在 macOS 的 Zotero 10.0.11 上用 Raissi 2019 实测 DeepSeek 全文图文请求与论文子笔记保存。综述流程通过模拟响应写入，尚缺真实综述验收。下一步先修公式定位，再打磨教学质量，详见 [路线图](ROADMAP.md)。
+
+## 从哪里开始
+
+| 需要做什么 | 入口 |
+|---|---|
+| 安装、配置、迁移设置 | [使用指南](docs/USAGE.md) |
+| 理解最初需求、走过的弯路与取舍 | [项目历程与产品原则](docs/JOURNEY.md) |
+| 看真实论文的评估和具体改写示例 | [Raissi 2019 基准](docs/RAISSI.md) |
+| 排期、逐项验收 | [阶段目标与待办](ROADMAP.md) |
+| 找到提示词、界面、解析、缓存和笔记代码 | [开发与测试](docs/DEVELOPMENT.md) |
+| 查版本、旧模板、安装包、审计和回滚 | [变更记录](CHANGELOG.md) · [迁移清单](docs/MIGRATION.md) |
+| 查早期方案与竞品 | [调研](docs/history/PaperGuide-Research.md) · [设计初稿](docs/history/PaperGuide-Design.md) · [试验 Skill](docs/history/PaperGuide-Skill.md) |
+
+## 本地开发
+
+在仓库根目录执行，需 Node.js 18+、Python 3.9+、make，无第三方包依赖。
+
+```sh
+make test
+make build
+```
+
+构建生成 dist/PaperGuide-版本号-dev.xpi，不安装、不请求模型、不写日常库。源码以 src/ 为准。v0.1.0 和 v0.1.1 是迁移时补录的发布源码快照，开发工具与文档在 main 上。
+
+**仅本机保留** archive/ 里的历史实验、第三方仓库、模板与本地配置，以及 dist/ 安装包和 .local/ 测试数据。这些内容不随 Git 克隆。不要把整个目录打包公开。公开分发前需核对 PaperNote 衍生模板授权、署名及隐私信息。当前没有配置远端或自动更新。
