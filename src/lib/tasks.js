@@ -2,6 +2,9 @@
   'use strict';
 
   const SNAPSHOT_SCHEMA_VERSION = 1;
+  const HISTORY_SCHEMA_VERSION = 1;
+  const DEFAULT_HISTORY_LIMIT = 30;
+  const DEFAULT_HISTORY_MAX_AGE_DAYS = 30;
   const DEFAULT_REQUEST_TIMEOUT_MS = 360000;
 
   const CANCEL_BILLING_NOTICE = '已取消任务，已发送的请求仍可能产生计费。';
@@ -124,7 +127,66 @@
     if (typeof text !== 'string' || !text) return '';
     return text
       .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,})\b/g, '[REDACTED]')
-      .replace(/\bBearer\s+[A-Za-z0-9._-]{8,}\b/gi, 'Bearer [REDACTED]');
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
+      .replace(/([?&](?:key|api_key|apikey|token|access_token)=)[^&\s"'<>]+/gi, '$1[REDACTED]')
+      .replace(/(\b(?:api[_-]?key|x-api-key|password|passwd|secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]');
+  }
+
+  function sanitizeShortText(text, maxLen = 240) {
+    if (typeof text !== 'string') return '';
+    const cleaned = redactSensitiveText(text).replace(/\s+/g, ' ').trim();
+    if (!cleaned) return '';
+    if (cleaned.length <= maxLen) return cleaned;
+    return cleaned.slice(0, Math.max(8, maxLen - 1)) + '…';
+  }
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function formatTimestamp(ts) {
+    const ms = toTimestamp(ts, 0);
+    if (!ms) return '';
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '';
+    return (
+      d.getFullYear() + '-' +
+      pad2(d.getMonth() + 1) + '-' +
+      pad2(d.getDate()) + ' ' +
+      pad2(d.getHours()) + ':' +
+      pad2(d.getMinutes())
+    );
+  }
+
+  function toPositiveInt(v) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v) || v <= 0) {
+      return null;
+    }
+    return v;
+  }
+
+  function normalizeUsage(raw) {
+    if (!raw || typeof raw !== 'object') {
+      return { totalTokens: null, perCall: [] };
+    }
+    const perCall = [];
+    if (Array.isArray(raw.perCall)) {
+      for (const item of raw.perCall) {
+        const n = toPositiveInt(item);
+        if (n !== null) perCall.push(n);
+      }
+    }
+    let totalTokens = toPositiveInt(raw.totalTokens);
+    if (totalTokens === null && perCall.length > 0) {
+      totalTokens = perCall.reduce((acc, n) => acc + n, 0);
+    }
+    return { totalTokens, perCall };
+  }
+
+  function formatQueueSuffix(queueCount, isIdle) {
+    const n = toNonNegInt(queueCount, 0);
+    if (n <= 0) return '';
+    return isIdle ? '（' + n + ' 篇排队）' : '（另有 ' + n + ' 篇排队）';
   }
 
   function isActiveStatus(status) {
@@ -240,10 +302,11 @@
     );
   }
 
-  function formatStatusSummary(task, now) {
+  function formatStatusSummary(task, now, queueCount) {
     if (!task || task.status === STATES.IDLE) {
-      return '空闲 · 当前无进行中的任务';
+      return '空闲 · 当前无进行中的任务' + formatQueueSuffix(queueCount, true);
     }
+    const queueSuffix = formatQueueSuffix(queueCount, false);
     const nowMs = typeof now === 'number' && Number.isFinite(now) ? now : Date.now();
     const title = shortenTitle(task.itemTitle || task.pdfName, 36);
     const mode = task.modeLabel || getModeLabel(task.action, task);
@@ -271,44 +334,45 @@
         }
       }
       segments.push('总已用 ' + formatDuration(elapsedMs));
-      return segments.join(' · ');
+      return segments.join(' · ') + queueSuffix;
     }
 
     if (task.status === STATES.COMPLETED) {
       const saveText = task.savedNoteId ? '已保存笔记' : '待确认保存';
       const detail = str(task.lastMessage) ? ' · ' + task.lastMessage.trim() : '';
-      return '已完成 · ' + mode + ' · 《' + title + '》 · ' + saveText + ' · 用时 ' + formatDuration(elapsedMs) + detail;
+      return '已完成 · ' + mode + ' · 《' + title + '》 · ' + saveText + ' · 用时 ' + formatDuration(elapsedMs) + detail + queueSuffix;
     }
 
     if (task.status === STATES.CANCELLED) {
       const reason = str(task.notice) ? task.notice.trim() : CANCEL_BILLING_NOTICE;
-      return '已取消 · ' + mode + ' · 《' + title + '》 · ' + reason;
+      return '已取消 · ' + mode + ' · 《' + title + '》 · ' + reason + queueSuffix;
     }
 
     if (task.status === STATES.TIMED_OUT) {
       const reason = str(task.error) ? task.error.trim() : (str(task.notice) ? task.notice.trim() : TIMEOUT_BILLING_NOTICE);
-      return '已超时 · ' + mode + ' · 《' + title + '》 · ' + reason;
+      return '已超时 · ' + mode + ' · 《' + title + '》 · ' + reason + queueSuffix;
     }
 
     if (task.status === STATES.FAILED) {
       const reason = str(task.error) ? task.error.trim() : (str(task.lastMessage) ? task.lastMessage.trim() : '操作失败');
-      return '已失败 · ' + mode + ' · 《' + title + '》 · ' + reason;
+      return '已失败 · ' + mode + ' · 《' + title + '》 · ' + reason + queueSuffix;
     }
 
     if (task.status === STATES.INTERRUPTED) {
       const summary = str(task.interruptedInfo?.summary)
         ? task.interruptedInfo.summary.trim()
         : (str(task.lastMessage) ? task.lastMessage.trim() : '上次任务异常中断，未自动重发付费请求。');
-      return '上次异常中断 · ' + mode + ' · 《' + title + '》 · ' + summary;
+      return '上次异常中断 · ' + mode + ' · 《' + title + '》 · ' + summary + queueSuffix;
     }
 
-    return getStateLabel(task.status) + ' · ' + mode + ' · 《' + title + '》';
+    return getStateLabel(task.status) + ' · ' + mode + ' · 《' + title + '》' + queueSuffix;
   }
 
-  function formatMenuLabel(task, now) {
+  function formatMenuLabel(task, now, queueCount) {
     if (!task || task.status === STATES.IDLE) {
-      return '任务状态：空闲';
+      return '任务状态：空闲' + formatQueueSuffix(queueCount, true);
     }
+    const queueSuffix = formatQueueSuffix(queueCount, false);
     const nowMs = typeof now === 'number' && Number.isFinite(now) ? now : Date.now();
     const title = shortenTitle(task.itemTitle || task.pdfName, 24);
     const elapsedMs = task.startedAt
@@ -328,7 +392,8 @@
           '进行中：' + title +
           ' · 请求 ' + cur + '/' + tot +
           ' · 已等 ' + formatDuration(waitedMs) +
-          '/上限 ' + formatDuration(timeoutMs)
+          '/上限 ' + formatDuration(timeoutMs) +
+          queueSuffix
         );
       }
       if (
@@ -337,30 +402,30 @@
         task.pageProgress.total > 0
       ) {
         const cur = Math.min(task.pageProgress.total, toNonNegInt(task.pageProgress.current, 0));
-        return '进行中：' + title + ' · ' + cur + '/' + task.pageProgress.total + ' 页';
+        return '进行中：' + title + ' · ' + cur + '/' + task.pageProgress.total + ' 页' + queueSuffix;
       }
       const phaseLabel = task.phaseLabel || getPhaseLabel(task.phase);
-      return '进行中：' + title + ' · ' + phaseLabel + ' · 已用 ' + formatDuration(elapsedMs);
+      return '进行中：' + title + ' · ' + phaseLabel + ' · 已用 ' + formatDuration(elapsedMs) + queueSuffix;
     }
 
     if (task.status === STATES.COMPLETED) {
-      return (task.savedNoteId ? '已完成（已保存）：' : '已完成（查看预览）：') + title;
+      return (task.savedNoteId ? '已完成（已保存）：' : '已完成（查看预览）：') + title + queueSuffix;
     }
     if (task.status === STATES.CANCELLED) {
-      return '已取消：' + title;
+      return '已取消：' + title + queueSuffix;
     }
     if (task.status === STATES.TIMED_OUT) {
-      return '已超时：' + title;
+      return '已超时：' + title + queueSuffix;
     }
     if (task.status === STATES.FAILED) {
-      return '已失败：' + title;
+      return '已失败：' + title + queueSuffix;
     }
     if (task.status === STATES.INTERRUPTED) {
-      return task.interruptedInfo?.hasPending
+      return (task.interruptedInfo?.hasPending
         ? '上次中断（可离线恢复）：' + title
-        : '上次异常中断：' + title;
+        : '上次异常中断：' + title) + queueSuffix;
     }
-    return getStateLabel(task.status) + '：' + title;
+    return getStateLabel(task.status) + '：' + title + queueSuffix;
   }
 
   function getAvailableActions(task) {
@@ -761,6 +826,310 @@
     };
   }
 
+  // Strict allowlist history builder:
+  // NEVER emits key, apiKey, password, pageTexts, texts, image, result, raw, body, prompt, messages, content, etc.
+  function extractErrorText(val) {
+    if (val instanceof Error) return str(val.message) ? val.message : '';
+    if (typeof val === 'string') return val;
+    return '';
+  }
+
+  function normalizeSavedNoteId(val) {
+    if (val === null || val === undefined || val === false || val === '') return null;
+    if (val === true) return true;
+    return toOptionalId(val);
+  }
+
+  function createHistoryEntry(task, extra) {
+    if (!task || typeof task !== 'object') return null;
+    const ex = extra && typeof extra === 'object' ? extra : {};
+    const status = str(ex.status)
+      ? ex.status.trim()
+      : (str(task.status) ? task.status.trim() : '');
+    if (!TERMINAL_STATES.includes(status)) return null;
+
+    const action = str(ex.action)
+      ? ex.action.trim()
+      : (str(task.action) ? task.action.trim() : ACTIONS.PAPER);
+    const id = str(ex.id) ? ex.id.trim() : (str(task.id) ? task.id.trim() : '');
+    const itemKey = str(ex.itemKey)
+      ? ex.itemKey.trim()
+      : (str(task.itemKey) ? task.itemKey.trim() : '');
+    const itemID = toOptionalId(ex.itemID !== undefined ? ex.itemID : task.itemID);
+    const libraryID = toOptionalId(ex.libraryID !== undefined ? ex.libraryID : task.libraryID);
+    const itemTitle = sanitizeShortText(
+      str(ex.itemTitle) ? ex.itemTitle : (str(task.itemTitle) ? task.itemTitle : ''),
+      200
+    );
+    const pdfKey = toOptionalId(ex.pdfKey !== undefined ? ex.pdfKey : task.pdfKey);
+    const pdfName = sanitizeShortText(
+      str(ex.pdfName) ? ex.pdfName : (str(task.pdfName) ? task.pdfName : ''),
+      200
+    );
+    const actionLabel = str(ex.actionLabel)
+      ? ex.actionLabel.trim()
+      : (str(task.actionLabel) ? task.actionLabel.trim() : getActionLabel(action));
+    const modeLabel = str(ex.modeLabel)
+      ? ex.modeLabel.trim()
+      : (str(task.modeLabel) ? task.modeLabel.trim() : getModeLabel(action, task));
+    const provider = str(ex.provider)
+      ? ex.provider.trim()
+      : (str(task.provider) ? task.provider.trim() : '');
+    const model = str(ex.model)
+      ? ex.model.trim()
+      : (str(task.model) ? task.model.trim() : '');
+
+    const fallbackNow = toTimestamp(ex.now, Date.now());
+    const startedAt = toTimestamp(ex.startedAt !== undefined ? ex.startedAt : task.startedAt, 0);
+    const finishedAt = toTimestamp(
+      ex.finishedAt !== undefined ? ex.finishedAt : (task.finishedAt || task.updatedAt),
+      fallbackNow
+    );
+    let durationMs = 0;
+    if (ex.durationMs !== undefined && Number.isFinite(Number(ex.durationMs)) && Number(ex.durationMs) >= 0) {
+      durationMs = Math.floor(Number(ex.durationMs));
+    } else if (task.durationMs !== undefined && Number.isFinite(Number(task.durationMs)) && Number(task.durationMs) >= 0) {
+      durationMs = Math.floor(Number(task.durationMs));
+    } else if (startedAt > 0 && finishedAt >= startedAt) {
+      durationMs = finishedAt - startedAt;
+    }
+
+    const usage = normalizeUsage(ex.usage !== undefined ? ex.usage : task.usage);
+
+    let calls = 0;
+    if (ex.calls !== undefined && ex.calls !== null) {
+      calls = toNonNegInt(ex.calls, 0);
+    } else if (task.calls !== undefined && task.calls !== null) {
+      calls = toNonNegInt(task.calls, 0);
+    } else if (usage.perCall.length > 0) {
+      calls = usage.perCall.length;
+    } else if (task.requestProgress && task.requestProgress.current) {
+      calls = toNonNegInt(task.requestProgress.current, 0);
+    }
+
+    let error = null;
+    if (status !== STATES.COMPLETED) {
+      const rawErr = extractErrorText(ex.error) || extractErrorText(task.error);
+      const safeErr = sanitizeShortText(rawErr, 240);
+      error = safeErr || null;
+    }
+
+    const savedNoteId = normalizeSavedNoteId(
+      ex.savedNoteId !== undefined ? ex.savedNoteId : task.savedNoteId
+    );
+
+    return {
+      schemaVersion: HISTORY_SCHEMA_VERSION,
+      id,
+      itemKey,
+      itemID,
+      libraryID,
+      itemTitle,
+      pdfKey,
+      pdfName,
+      action,
+      actionLabel,
+      modeLabel,
+      status,
+      provider,
+      model,
+      startedAt,
+      finishedAt,
+      durationMs,
+      calls,
+      usage,
+      error,
+      savedNoteId,
+    };
+  }
+
+  function pruneHistory(entries, opts) {
+    if (!Array.isArray(entries)) return [];
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const nowMs = typeof o.now === 'number' && Number.isFinite(o.now) ? o.now : Date.now();
+    const limit = o.limit !== undefined
+      ? toNonNegInt(o.limit, DEFAULT_HISTORY_LIMIT)
+      : DEFAULT_HISTORY_LIMIT;
+    const hasAgeLimit = o.maxAgeDays !== null && o.maxAgeDays !== false;
+    const maxAgeDays = hasAgeLimit
+      ? (o.maxAgeDays !== undefined
+          ? toNonNegInt(o.maxAgeDays, DEFAULT_HISTORY_MAX_AGE_DAYS)
+          : DEFAULT_HISTORY_MAX_AGE_DAYS)
+      : null;
+    const cutoff = hasAgeLimit ? nowMs - maxAgeDays * 24 * 60 * 60 * 1000 : -Infinity;
+
+    if (limit <= 0) return [];
+
+    const valid = [];
+    for (let i = 0; i < entries.length; i++) {
+      const raw = entries[i];
+      if (!raw || typeof raw !== 'object') continue;
+      if (!str(raw.id)) continue;
+      if (!TERMINAL_STATES.includes(raw.status)) continue;
+      const finishedAt = toTimestamp(raw.finishedAt, 0);
+      if (!finishedAt) continue;
+      if (hasAgeLimit && finishedAt < cutoff) continue;
+      const clean = createHistoryEntry(raw, { finishedAt });
+      if (!clean || !clean.id) continue;
+      valid.push({ entry: clean, idx: i });
+    }
+
+    // Sort by finishedAt descending; on tie, prefer later entry in input array.
+    valid.sort((a, b) => (b.entry.finishedAt - a.entry.finishedAt) || (b.idx - a.idx));
+
+    const out = [];
+    const seen = new Set();
+    for (const item of valid) {
+      if (seen.has(item.entry.id)) continue;
+      seen.add(item.entry.id);
+      out.push(item.entry);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  function mergeDefined(base, patch) {
+    const out = { ...base };
+    for (const key of Object.keys(patch)) {
+      if (patch[key] !== undefined) out[key] = patch[key];
+    }
+    return out;
+  }
+
+  function appendHistory(entries, entry, opts) {
+    const baseList = Array.isArray(entries) ? entries.slice() : [];
+    const o = opts && typeof opts === 'object' ? opts : {};
+    if (entry && typeof entry === 'object') {
+      const targetId = str(entry.id) ? entry.id.trim() : '';
+      let existing = null;
+      if (targetId) {
+        for (let i = baseList.length - 1; i >= 0; i--) {
+          const item = baseList[i];
+          if (item && typeof item === 'object' && str(item.id) && item.id.trim() === targetId) {
+            existing = item;
+            break;
+          }
+        }
+      }
+      const candidate = existing ? mergeDefined(existing, entry) : entry;
+      const clean = createHistoryEntry(candidate, { now: o.now });
+      if (clean && clean.id) {
+        baseList.push(clean);
+      }
+    }
+    return pruneHistory(baseList, o);
+  }
+
+  // Human-readable single-line history summary without percentages or ETA.
+  function formatHistoryEntry(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    const parts = [];
+    const timeText = formatTimestamp(entry.finishedAt);
+    if (timeText) parts.push(timeText);
+
+    const statusLabel = entry.status === STATES.COMPLETED && entry.savedNoteId
+      ? '已完成（已存笔记）'
+      : getStateLabel(entry.status);
+    parts.push(statusLabel);
+
+    const title = shortenTitle(entry.itemTitle || entry.pdfName, 36);
+    parts.push('《' + title + '》');
+
+    const modelParts = [];
+    if (str(entry.provider)) modelParts.push(entry.provider.trim());
+    if (str(entry.model)) modelParts.push(entry.model.trim());
+    if (modelParts.length > 0) parts.push(modelParts.join('/'));
+
+    parts.push('用时 ' + formatDuration(entry.durationMs));
+
+    const totalTokens = entry.usage && typeof entry.usage === 'object'
+      ? toPositiveInt(entry.usage.totalTokens)
+      : null;
+    if (totalTokens !== null) {
+      parts.push('实际用量 ' + totalTokens + ' tokens');
+    } else if (toNonNegInt(entry.calls, 0) > 0) {
+      parts.push(toNonNegInt(entry.calls, 0) + ' 次请求');
+    }
+
+    if (entry.status !== STATES.COMPLETED && str(entry.error)) {
+      const safeErr = sanitizeShortText(entry.error, 120);
+      if (safeErr) parts.push(safeErr);
+    }
+
+    return parts.join(' · ').replace(/[\r\n]+/g, ' ').trim();
+  }
+
+  // Notification payload for background completed / failed / timed_out tasks.
+  // Never leaks secrets or paper contents; explicitly states results are not auto-saved.
+  function buildNotificationPayload(task) {
+    if (!task || typeof task !== 'object') return null;
+    const status = str(task.status) ? task.status.trim() : '';
+    if (
+      status !== STATES.COMPLETED &&
+      status !== STATES.FAILED &&
+      status !== STATES.TIMED_OUT
+    ) {
+      return null;
+    }
+
+    const titleText = sanitizeShortText(shortenTitle(task.itemTitle || task.pdfName, 36), 60) || '当前文献';
+    const mode = task.modeLabel || getModeLabel(task.action, task);
+    const elapsedMs = task.startedAt && task.finishedAt
+      ? Math.max(0, task.finishedAt - task.startedAt)
+      : toNonNegInt(task.durationMs, 0);
+    const durationPart = elapsedMs > 0 ? '（用时 ' + formatDuration(elapsedMs) + '）' : '';
+
+    let title = '';
+    let body = '';
+    if (status === STATES.COMPLETED) {
+      title = 'PaperGuide · ' + mode + '已完成';
+      body = task.savedNoteId
+        ? '《' + titleText + '》' + durationPart + '已生成并保存笔记。'
+        : '《' + titleText + '》' + durationPart + '已生成完成。结果未自动保存，请打开预览确认后手动保存笔记。';
+    } else if (status === STATES.TIMED_OUT) {
+      title = 'PaperGuide · ' + mode + '超时';
+      const reason = sanitizeShortText(extractErrorText(task.error) || extractErrorText(task.notice), 160) ||
+        TIMEOUT_BILLING_NOTICE;
+      body = '《' + titleText + '》' + durationPart + '等待响应超时：' + reason + ' 结果未自动保存，请手动确认后续操作。';
+    } else {
+      title = 'PaperGuide · ' + mode + '失败';
+      const reason = sanitizeShortText(extractErrorText(task.error) || extractErrorText(task.lastMessage), 160) ||
+        '操作未能完成，未自动重试。';
+      body = '《' + titleText + '》' + durationPart + '处理失败：' + reason + ' 结果未自动保存，请手动确认后续操作。';
+    }
+
+    return {
+      title: redactSensitiveText(title),
+      body: redactSensitiveText(body),
+      status,
+      taskId: str(task.id) ? task.id.trim() : null,
+      itemKey: str(task.itemKey) ? task.itemKey.trim() : '',
+    };
+  }
+
+  function normKeyPart(v) {
+    if (v === null || v === undefined || v === '') return '';
+    return String(v).trim();
+  }
+
+  function isSameQueueTarget(a, b) {
+    if (!a || !b) return false;
+    const actA = str(a.action) ? a.action.trim() : ACTIONS.PAPER;
+    const actB = str(b.action) ? b.action.trim() : ACTIONS.PAPER;
+    return (
+      normKeyPart(a.libraryID) === normKeyPart(b.libraryID) &&
+      normKeyPart(a.itemKey) === normKeyPart(b.itemKey) &&
+      normKeyPart(a.pdfKey) === normKeyPart(b.pdfKey) &&
+      actA === actB &&
+      Boolean(a.review) === Boolean(b.review)
+    );
+  }
+
+  function cloneQueueItem(q) {
+    if (!q) return null;
+    return { ...q };
+  }
+
   function createAbortControllerCompat() {
     if (typeof AbortController === 'function') {
       return new AbortController();
@@ -815,18 +1184,22 @@
       DEFAULT_REQUEST_TIMEOUT_MS;
 
     let seq = 0;
+    let queueSeq = 0;
     let currentTask = null;
     let activeAbort = null; // { taskId, controller, hooks: Set<fn>, namedHooks: Map<string, fn>, cancelled, reason }
+    const queue = [];
     const subscribers = new Set();
 
-    function notify(type, prevStatus, taskId) {
+    function notify(type, prevStatus, taskId, extraEvent) {
       const view = cloneTaskView(currentTask);
       const event = {
         type,
         taskId: taskId || (currentTask ? currentTask.id : null),
         status: currentTask ? currentTask.status : STATES.IDLE,
         prevStatus: prevStatus || STATES.IDLE,
+        queueLength: queue.length,
         timestamp: nowFn(),
+        ...(extraEvent && typeof extraEvent === 'object' ? extraEvent : {}),
       };
       for (const fn of [...subscribers]) {
         try {
@@ -862,6 +1235,120 @@
     function nextTaskId() {
       seq += 1;
       return 'task-' + seq;
+    }
+
+    function nextQueueId() {
+      queueSeq += 1;
+      return 'queue-' + queueSeq;
+    }
+
+    /**
+     * Enqueues a paper task into the serial queue with duplicate protection.
+     * Deduplicates on (libraryID, itemKey, pdfKey, action, review) against both
+     * the currently active task and existing queued items.
+     *
+     * @returns {{ added: boolean, duplicate: boolean, reason: ('active'|'queued'|null), item: object, queue: object[] }}
+     */
+    function enqueueTask(spec) {
+      const s = spec && typeof spec === 'object' ? spec : {};
+      const action = str(s.action) ? s.action.trim() : ACTIONS.PAPER;
+      const candidate = {
+        itemKey: str(s.itemKey) ? s.itemKey.trim() : '',
+        itemID: toOptionalId(s.itemID),
+        libraryID: toOptionalId(s.libraryID),
+        itemTitle: str(s.itemTitle) ? s.itemTitle.trim() : '',
+        pdfKey: toOptionalId(s.pdfKey),
+        pdfID: toOptionalId(s.pdfID),
+        pdfName: str(s.pdfName) ? s.pdfName.trim() : '',
+        action,
+        actionLabel: str(s.actionLabel) ? s.actionLabel.trim() : getActionLabel(action),
+        modeLabel: getModeLabel(action, s),
+        review: Boolean(s.review),
+        full: s.full !== undefined ? Boolean(s.full) : true,
+        fresh: Boolean(s.fresh),
+        scope: str(s.scope) ? s.scope.trim() : '',
+      };
+
+      if (isActive(currentTask) && isSameQueueTarget(currentTask, candidate)) {
+        return {
+          added: false,
+          duplicate: true,
+          reason: 'active',
+          item: cloneTaskView(currentTask),
+          queue: getQueue(),
+        };
+      }
+
+      const existing = queue.find(q => isSameQueueTarget(q, candidate));
+      if (existing) {
+        return {
+          added: false,
+          duplicate: true,
+          reason: 'queued',
+          item: cloneQueueItem(existing),
+          queue: getQueue(),
+        };
+      }
+
+      const queuedItem = {
+        queueId: nextQueueId(),
+        addedAt: nowFn(),
+        ...candidate,
+      };
+      queue.push(queuedItem);
+      const status = currentTask ? currentTask.status : STATES.IDLE;
+      notify('queue_add', status, currentTask ? currentTask.id : null, {
+        queueId: queuedItem.queueId,
+      });
+      return {
+        added: true,
+        duplicate: false,
+        reason: null,
+        item: cloneQueueItem(queuedItem),
+        queue: getQueue(),
+      };
+    }
+
+    function getQueue() {
+      return queue.map(cloneQueueItem);
+    }
+
+    function getQueueLength() {
+      return queue.length;
+    }
+
+    function removeQueuedTask(queueId) {
+      if (!str(queueId)) return false;
+      const target = queueId.trim();
+      const idx = queue.findIndex(q => q.queueId === target);
+      if (idx === -1) return false;
+      queue.splice(idx, 1);
+      const status = currentTask ? currentTask.status : STATES.IDLE;
+      notify('queue_remove', status, currentTask ? currentTask.id : null, {
+        queueId: target,
+      });
+      return true;
+    }
+
+    function clearQueue() {
+      const count = queue.length;
+      if (count === 0) return 0;
+      queue.length = 0;
+      const status = currentTask ? currentTask.status : STATES.IDLE;
+      notify('queue_clear', status, currentTask ? currentTask.id : null, {
+        clearedCount: count,
+      });
+      return count;
+    }
+
+    function shiftNextQueuedTask() {
+      if (isActive(currentTask) || queue.length === 0) return null;
+      const next = queue.shift();
+      const status = currentTask ? currentTask.status : STATES.IDLE;
+      notify('queue_shift', status, currentTask ? currentTask.id : null, {
+        queueId: next.queueId,
+      });
+      return cloneQueueItem(next);
     }
 
     function syncSeqFromId(id) {
@@ -1369,6 +1856,12 @@
       dismissTask,
       clearCompleted,
       restoreInterrupted,
+      enqueueTask,
+      getQueue,
+      getQueueLength,
+      removeQueuedTask,
+      clearQueue,
+      shiftNextQueuedTask,
       getSnapshot: () => serializeSnapshot(currentTask),
       subscribe,
     };
@@ -1376,6 +1869,9 @@
 
   const api = {
     SNAPSHOT_SCHEMA_VERSION,
+    HISTORY_SCHEMA_VERSION,
+    DEFAULT_HISTORY_LIMIT,
+    DEFAULT_HISTORY_MAX_AGE_DAYS,
     DEFAULT_REQUEST_TIMEOUT_MS,
     CANCEL_BILLING_NOTICE,
     TIMEOUT_BILLING_NOTICE,
@@ -1403,6 +1899,11 @@
     buildRetryPlan,
     serializeSnapshot,
     restoreInterruptedSnapshot,
+    createHistoryEntry,
+    pruneHistory,
+    appendHistory,
+    formatHistoryEntry,
+    buildNotificationPayload,
     createTaskManager,
   };
 

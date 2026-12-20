@@ -848,6 +848,549 @@ function testInterruptedSnapshotRecovery() {
   console.log('  PASS: Interrupted snapshot recovery');
 }
 
+function testSerialQueueAndQueueFormatting() {
+  console.log('9. Serial queue (enqueue, dedupe, remove, clear, shift when idle, queue count labels)');
+  const PG_Tasks = require(TASKS_PATH);
+
+  let clock = 1700010000000;
+  const mgr = PG_Tasks.createTaskManager({ now: () => clock });
+  const queueEvents = [];
+  mgr.subscribe((_view, ev) => {
+    if (ev.type.startsWith('queue_')) {
+      queueEvents.push({ type: ev.type, queueId: ev.queueId || null, queueLength: ev.queueLength });
+    }
+  });
+
+  // Initially empty
+  assert.equal(mgr.getQueueLength(), 0);
+  assert.deepEqual(mgr.getQueue(), []);
+  assert.equal(mgr.shiftNextQueuedTask(), null);
+  assert.equal(mgr.clearQueue(), 0);
+  assert.equal(queueEvents.length, 0);
+
+  // Start active task A
+  const { task: activeA } = mgr.beginTask({
+    libraryID: 1,
+    itemKey: 'ITEM_A',
+    itemID: 10,
+    itemTitle: 'Active Paper A',
+    pdfKey: 'PDF_A',
+    pdfID: 11,
+    pdfName: 'a.pdf',
+    action: 'paper',
+    review: false,
+  });
+
+  // Enqueuing identical (libraryID, itemKey, pdfKey, action, review) while active -> duplicate
+  const dupActive = mgr.enqueueTask({
+    libraryID: 1,
+    itemKey: 'ITEM_A',
+    pdfKey: 'PDF_A',
+    itemTitle: 'Active Paper A',
+    action: 'paper',
+    review: false,
+  });
+  assert.equal(dupActive.added, false);
+  assert.equal(dupActive.duplicate, true);
+  assert.equal(dupActive.reason, 'active');
+  assert.equal(dupActive.item.id, activeA.id);
+  assert.equal(mgr.getQueueLength(), 0);
+  assert.equal(queueEvents.length, 0, 'Duplicate against active must not fire queue_add');
+
+  // Same paper with different action/review IS allowed
+  clock += 1000;
+  const addReviewA = mgr.enqueueTask({
+    libraryID: 1,
+    itemKey: 'ITEM_A',
+    itemID: 10,
+    itemTitle: 'Active Paper A',
+    pdfKey: 'PDF_A',
+    pdfID: 11,
+    pdfName: 'a.pdf',
+    action: 'review',
+    review: true,
+    full: true,
+    fresh: false,
+    scope: 'full',
+  });
+  assert.equal(addReviewA.added, true);
+  assert.equal(addReviewA.duplicate, false);
+  assert.equal(addReviewA.item.queueId, 'queue-1');
+  assert.equal(addReviewA.item.addedAt, clock);
+  assert.equal(addReviewA.item.modeLabel, '综述笔记');
+  assert.equal(mgr.getQueueLength(), 1);
+
+  // Enqueue paper B and paper C
+  clock += 1000;
+  const addB = mgr.enqueueTask({
+    libraryID: 1,
+    itemKey: 'ITEM_B',
+    itemID: 20,
+    itemTitle: 'Queued Paper B',
+    pdfKey: 'PDF_B',
+    pdfID: 21,
+    pdfName: 'b.pdf',
+    action: 'paper',
+    review: false,
+    full: true,
+  });
+  assert.equal(addB.added, true);
+  assert.equal(addB.item.queueId, 'queue-2');
+
+  clock += 1000;
+  const addC = mgr.enqueueTask({
+    libraryID: 1,
+    itemKey: 'ITEM_C',
+    itemID: 30,
+    itemTitle: 'Queued Paper C',
+    pdfKey: 'PDF_C',
+    pdfID: 31,
+    pdfName: 'c.pdf',
+    action: 'fresh',
+    review: false,
+    fresh: true,
+  });
+  assert.equal(addC.added, true);
+  assert.equal(addC.item.queueId, 'queue-3');
+  assert.equal(mgr.getQueueLength(), 3);
+
+  // Duplicate against queued item B
+  const dupQueued = mgr.enqueueTask({
+    libraryID: 1,
+    itemKey: 'ITEM_B',
+    pdfKey: 'PDF_B',
+    action: 'paper',
+    review: false,
+  });
+  assert.equal(dupQueued.added, false);
+  assert.equal(dupQueued.duplicate, true);
+  assert.equal(dupQueued.reason, 'queued');
+  assert.equal(dupQueued.item.queueId, 'queue-2');
+  assert.equal(mgr.getQueueLength(), 3);
+
+  // getQueue() returns deep copy: external mutation must not affect internal queue
+  const snapshotQ = mgr.getQueue();
+  snapshotQ[0].itemTitle = 'MUTATED';
+  snapshotQ.push({ queueId: 'fake' });
+  assert.equal(mgr.getQueueLength(), 3);
+  assert.equal(mgr.getQueue()[0].itemTitle, 'Active Paper A');
+
+  // Cannot shift while active
+  assert.equal(mgr.shiftNextQueuedTask(), null);
+  assert.equal(mgr.getQueueLength(), 3);
+
+  // Formatting with queueCount (and backward-compatible without queueCount)
+  mgr.beginRequest(activeA.id, { current: 1, total: 2, timeoutMs: 360000 });
+  clock += 15000;
+  const activeMenuNoQ = PG_Tasks.formatMenuLabel(mgr.getTask(), clock);
+  const activeMenuZeroQ = PG_Tasks.formatMenuLabel(mgr.getTask(), clock, 0);
+  const activeMenuWithQ = PG_Tasks.formatMenuLabel(mgr.getTask(), clock, mgr.getQueueLength());
+  assert.equal(activeMenuNoQ, activeMenuZeroQ);
+  assert.equal(activeMenuNoQ.includes('排队'), false);
+  assert.equal(activeMenuWithQ.includes('另有 3 篇排队'), true);
+  assertNoPercentOrEta(activeMenuWithQ, 'active menu with queue');
+
+  const activeSumNoQ = PG_Tasks.formatStatusSummary(mgr.getTask(), clock);
+  const activeSumWithQ = PG_Tasks.formatStatusSummary(mgr.getTask(), clock, mgr.getQueueLength());
+  assert.equal(activeSumNoQ.includes('排队'), false);
+  assert.equal(activeSumWithQ.includes('另有 3 篇排队'), true);
+  assertNoPercentOrEta(activeSumWithQ, 'active summary with queue');
+
+  const idleMenuWithQ = PG_Tasks.formatMenuLabel(null, clock, 2);
+  const idleSumWithQ = PG_Tasks.formatStatusSummary(null, clock, 2);
+  assert.equal(idleMenuWithQ.includes('2 篇排队'), true);
+  assert.equal(idleSumWithQ.includes('2 篇排队'), true);
+  assertNoPercentOrEta(idleMenuWithQ, 'idle menu with queue');
+  assertNoPercentOrEta(idleSumWithQ, 'idle summary with queue');
+
+  // Remove specific queued item B
+  assert.equal(mgr.removeQueuedTask('queue-999'), false);
+  assert.equal(mgr.removeQueuedTask('queue-2'), true);
+  assert.equal(mgr.getQueueLength(), 2);
+  assert.deepEqual(mgr.getQueue().map(q => q.queueId), ['queue-1', 'queue-3']);
+
+  // Complete active task A -> now !isActive() -> shiftNextQueuedTask pops head ('queue-1')
+  clock += 5000;
+  mgr.completeTask(activeA.id, { record: { ok: true }, summary: 'A 完成' });
+  const doneMenuWithQ = PG_Tasks.formatMenuLabel(mgr.getTask(), clock, mgr.getQueueLength());
+  const doneSumWithQ = PG_Tasks.formatStatusSummary(mgr.getTask(), clock, mgr.getQueueLength());
+  assert.equal(doneMenuWithQ.includes('另有 2 篇排队'), true);
+  assert.equal(doneSumWithQ.includes('另有 2 篇排队'), true);
+  assertNoPercentOrEta(doneMenuWithQ, 'completed menu with queue');
+  assertNoPercentOrEta(doneSumWithQ, 'completed summary with queue');
+
+  const shifted = mgr.shiftNextQueuedTask();
+  assert.ok(shifted);
+  assert.equal(shifted.queueId, 'queue-1');
+  assert.equal(shifted.action, 'review');
+  assert.equal(mgr.getQueueLength(), 1);
+
+  // Clear remaining queue
+  const cleared = mgr.clearQueue();
+  assert.equal(cleared, 1);
+  assert.equal(mgr.getQueueLength(), 0);
+  assert.equal(mgr.clearQueue(), 0);
+
+  // Verify subscriber queue event types
+  assert.deepEqual(
+    queueEvents.map(e => e.type),
+    ['queue_add', 'queue_add', 'queue_add', 'queue_remove', 'queue_shift', 'queue_clear']
+  );
+
+  console.log('  PASS: Serial queue & queue formatting');
+}
+
+function testHistoryAllowlistAndSensitiveStripping() {
+  console.log('10. Local history entry allowlist, sensitive stripping & one-line formatting');
+  const PG_Tasks = require(TASKS_PATH);
+
+  // Constants check
+  assert.equal(PG_Tasks.HISTORY_SCHEMA_VERSION, 1);
+  assert.equal(PG_Tasks.DEFAULT_HISTORY_LIMIT, 30);
+  assert.equal(PG_Tasks.DEFAULT_HISTORY_MAX_AGE_DAYS, 30);
+
+  // Rejects null & non-terminal statuses
+  assert.equal(PG_Tasks.createHistoryEntry(null), null);
+  for (const st of ['idle', 'preparing', 'confirming', 'running', 'unknown']) {
+    assert.equal(PG_Tasks.createHistoryEntry({ id: 't', status: st }), null, `Must reject status=${st}`);
+  }
+
+  // Polluted failed task with every forbidden field
+  const pollutedFailed = {
+    id: 'task-88',
+    itemKey: 'HIST0001',
+    itemID: 880,
+    libraryID: 1,
+    itemTitle: 'Transformer Interpretability',
+    pdfKey: 'HPDF0001',
+    pdfName: 'interp.pdf',
+    action: 'paper',
+    status: 'failed',
+    provider: 'DeepSeek',
+    model: 'deepseek-chat',
+    startedAt: 1700020000000,
+    finishedAt: 1700020035000,
+    calls: 2,
+    usage: {
+      totalTokens: 4500,
+      perCall: [2000, 2500, -10, 0, 12.5, '999', null],
+      rawResponse: 'SECRET_USAGE_RAW',
+      apiKey: 'sk-usage-secret-999999',
+    },
+    error: 'HTTP 401 failed with Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload and sk-1234567890abcdef and ?key=AIzaSySecretKey123456789&x=1 apiKey=my_top_secret password="pw123"',
+    savedNoteId: null,
+    // Forbidden fields:
+    key: 'sk-forbidden-key-123456',
+    apiKey: 'sk-forbidden-apikey-654321',
+    password: 'forbidden-password',
+    pageTexts: ['Confidential manuscript page 1 text'],
+    texts: ['Another confidential text'],
+    image: 'data:image/jpeg;base64,LEAKEDIMG1',
+    images: ['data:image/png;base64,LEAKEDIMG2'],
+    result: { title: 'LEAKED_RESULT_BODY' },
+    raw: { rawText: 'LEAKED_RAW_OUTPUT' },
+    body: '{"messages":[{"role":"user","content":"LEAKED_REQUEST_BODY"}]}',
+    prompt: 'LEAKED_PROMPT_CONTENT',
+    messages: [{ role: 'user', content: 'LEAKED_MESSAGES' }],
+    content: 'LEAKED_CONTENT_FIELD',
+  };
+
+  const entry = PG_Tasks.createHistoryEntry(pollutedFailed, {
+    extraForbidden: 'SHOULD_NOT_APPEAR',
+    messages: ['EXTRA_LEAK'],
+  });
+  assert.ok(entry);
+
+  // Strict allowlist check
+  const expectedKeys = [
+    'schemaVersion', 'id', 'itemKey', 'itemID', 'libraryID', 'itemTitle',
+    'pdfKey', 'pdfName', 'action', 'actionLabel', 'modeLabel', 'status',
+    'provider', 'model', 'startedAt', 'finishedAt', 'durationMs', 'calls',
+    'usage', 'error', 'savedNoteId',
+  ].sort();
+  assert.deepEqual(Object.keys(entry).sort(), expectedKeys);
+  assert.deepEqual(Object.keys(entry.usage).sort(), ['perCall', 'totalTokens']);
+
+  // Verify no sensitive strings appear anywhere in JSON
+  const json = JSON.stringify(entry);
+  for (const forbidden of [
+    'sk-forbidden-key',
+    'sk-forbidden-apikey',
+    'sk-usage-secret',
+    'sk-1234567890abcdef',
+    'AIzaSySecretKey123456789',
+    'eyJhbGciOiJIUzI1NiJ9.secretpayload',
+    'my_top_secret',
+    'pw123',
+    'forbidden-password',
+    'Confidential manuscript',
+    'Another confidential text',
+    'LEAKEDIMG1',
+    'LEAKEDIMG2',
+    'LEAKED_RESULT_BODY',
+    'LEAKED_RAW_OUTPUT',
+    'LEAKED_REQUEST_BODY',
+    'LEAKED_PROMPT_CONTENT',
+    'LEAKED_MESSAGES',
+    'LEAKED_CONTENT_FIELD',
+    'SECRET_USAGE_RAW',
+    'SHOULD_NOT_APPEAR',
+    'EXTRA_LEAK',
+  ]) {
+    assert.equal(json.includes(forbidden), false, `History JSON must NOT contain '${forbidden}'`);
+  }
+
+  assert.equal(entry.schemaVersion, 1);
+  assert.equal(entry.durationMs, 35000);
+  assert.equal(entry.calls, 2);
+  assert.deepEqual(entry.usage, { totalTokens: 4500, perCall: [2000, 2500] });
+  assert.equal(entry.error.includes('[REDACTED]'), true);
+  assert.equal(entry.error.includes('Bearer [REDACTED]'), true);
+
+  // Completed entry forces error = null and handles missing/invalid usage gracefully
+  const completedEntry = PG_Tasks.createHistoryEntry({
+    id: 'task-89',
+    itemKey: 'HIST0002',
+    itemTitle: 'Completed Paper',
+    action: 'review',
+    status: 'completed',
+    provider: 'OpenAI',
+    model: 'gpt-5',
+    startedAt: 1700020100000,
+    finishedAt: 1700020145000,
+    error: 'stale warning must be ignored on completed',
+    usage: { totalTokens: 0, perCall: [0, -5] },
+    savedNoteId: null,
+  });
+  assert.equal(completedEntry.error, null);
+  assert.deepEqual(completedEntry.usage, { totalTokens: null, perCall: [] });
+  assert.equal(completedEntry.durationMs, 45000);
+
+  // Usage totalTokens derived from valid perCall when totalTokens omitted
+  const derivedUsageEntry = PG_Tasks.createHistoryEntry({
+    id: 'task-90',
+    itemTitle: 'Derived Usage Paper',
+    status: 'completed',
+    finishedAt: 1700020200000,
+    usage: { perCall: [1200, 800] },
+  });
+  assert.deepEqual(derivedUsageEntry.usage, { totalTokens: 2000, perCall: [1200, 800] });
+
+  // formatHistoryEntry checks
+  const failedLine = PG_Tasks.formatHistoryEntry(entry);
+  assert.equal(failedLine.includes('\n'), false);
+  assert.equal(failedLine.includes('已失败'), true);
+  assert.equal(failedLine.includes('Transformer Interpretability'), true);
+  assert.equal(failedLine.includes('DeepSeek/deepseek-chat'), true);
+  assert.equal(failedLine.includes('35 秒'), true);
+  assert.equal(failedLine.includes('4500 tokens'), true);
+  assert.equal(failedLine.includes('sk-1234567890abcdef'), false);
+  assertNoPercentOrEta(failedLine, 'formatHistoryEntry failed');
+
+  const completedLine = PG_Tasks.formatHistoryEntry(completedEntry);
+  assert.equal(completedLine.includes('已完成'), true);
+  assert.equal(completedLine.includes('Completed Paper'), true);
+  assert.equal(completedLine.includes('OpenAI/gpt-5'), true);
+  assert.equal(completedLine.includes('45 秒'), true);
+  assert.equal(completedLine.includes('tokens'), false, 'Must not fabricate token usage when absent');
+  assertNoPercentOrEta(completedLine, 'formatHistoryEntry completed');
+
+  console.log('  PASS: Local history allowlist & sensitive stripping');
+}
+
+function testHistoryPruningAndUpdating() {
+  console.log('11. Local history pruning (maxAgeDays, limit, dedupe) & appendHistory savedNoteId update');
+  const PG_Tasks = require(TASKS_PATH);
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const now = 1705000000000;
+
+  // Build mixed valid, expired, illegal, and duplicate entries
+  const rawEntries = [
+    null,
+    'not-an-object',
+    { id: '', status: 'completed', finishedAt: now },
+    { id: 'bad-active', status: 'running', finishedAt: now },
+    { id: 'bad-ts', status: 'completed', finishedAt: 0 },
+    { id: 'expired-31d', status: 'completed', itemTitle: 'Too Old', finishedAt: now - 31 * DAY_MS },
+    { id: 'edge-29d', status: 'completed', itemTitle: 'Still Valid', finishedAt: now - 29 * DAY_MS, apiKey: 'sk-disk-leak-999999' },
+    { id: 'dup-1', status: 'completed', itemTitle: 'Old Dup', finishedAt: now - 5 * DAY_MS, savedNoteId: null },
+    { id: 'dup-1', status: 'completed', itemTitle: 'Newer Dup', finishedAt: now - 2 * DAY_MS, savedNoteId: 42 },
+    { id: 'recent-fail', status: 'failed', itemTitle: 'Failed Paper', finishedAt: now - 1 * DAY_MS, error: 'HTTP 500' },
+  ];
+
+  const pruned = PG_Tasks.pruneHistory(rawEntries, { limit: 30, maxAgeDays: 30, now });
+  assert.deepEqual(pruned.map(e => e.id), ['recent-fail', 'dup-1', 'edge-29d']);
+  assert.equal(pruned[1].itemTitle, 'Newer Dup');
+  assert.equal(pruned[1].savedNoteId, 42);
+  assert.equal(Object.hasOwn(pruned[2], 'apiKey'), false, 'pruneHistory must re-strip polluted stored entries');
+
+  // Limit truncation (default 30 with 35 entries)
+  const many = [];
+  for (let i = 1; i <= 35; i++) {
+    many.push({
+      id: 'task-' + i,
+      status: 'completed',
+      itemTitle: 'Paper ' + i,
+      finishedAt: now - (36 - i) * 1000,
+    });
+  }
+  const defaultPruned = PG_Tasks.pruneHistory(many, { now });
+  assert.equal(defaultPruned.length, 30);
+  assert.equal(defaultPruned[0].id, 'task-35');
+  assert.equal(defaultPruned[29].id, 'task-6');
+
+  const smallPruned = PG_Tasks.pruneHistory(many, { limit: 3, now });
+  assert.deepEqual(smallPruned.map(e => e.id), ['task-35', 'task-34', 'task-33']);
+  assert.deepEqual(PG_Tasks.pruneHistory(many, { limit: 0, now }), []);
+
+  // appendHistory: append new entry then update savedNoteId by same id
+  let history = [];
+  const t1 = PG_Tasks.createHistoryEntry({
+    id: 'task-101',
+    itemKey: 'ITEM101',
+    itemTitle: 'Paper 101',
+    status: 'completed',
+    provider: 'DeepSeek',
+    model: 'deepseek-chat',
+    startedAt: now - 60000,
+    finishedAt: now - 20000,
+    calls: 1,
+    usage: { totalTokens: 3000, perCall: [3000] },
+    savedNoteId: null,
+  });
+  history = PG_Tasks.appendHistory(history, t1, { limit: 30, maxAgeDays: 30, now });
+  assert.equal(history.length, 1);
+  assert.equal(history[0].savedNoteId, null);
+
+  // Add second entry
+  const t2 = PG_Tasks.createHistoryEntry({
+    id: 'task-102',
+    itemKey: 'ITEM102',
+    itemTitle: 'Paper 102',
+    status: 'timed_out',
+    startedAt: now - 400000,
+    finishedAt: now - 10000,
+    error: '请求超时',
+  });
+  history = PG_Tasks.appendHistory(history, t2, { limit: 30, maxAgeDays: 30, now });
+  assert.deepEqual(history.map(e => e.id), ['task-102', 'task-101']);
+
+  // User later saves note for task-101 -> partial update by id preserves metadata & updates savedNoteId without duplicating
+  history = PG_Tasks.appendHistory(history, { id: 'task-101', savedNoteId: 9001 }, { limit: 30, maxAgeDays: 30, now });
+  assert.equal(history.length, 2);
+  const updated101 = history.find(e => e.id === 'task-101');
+  assert.ok(updated101);
+  assert.equal(updated101.savedNoteId, 9001);
+  assert.equal(updated101.itemTitle, 'Paper 101');
+  assert.deepEqual(updated101.usage, { totalTokens: 3000, perCall: [3000] });
+  assert.equal(PG_Tasks.formatHistoryEntry(updated101).includes('已存笔记'), true);
+
+  console.log('  PASS: Local history pruning & updating');
+}
+
+function testBackgroundNotificationPayload() {
+  console.log('12. Background notification payload (completed / failed / timed_out & VM compatibility)');
+  const PG_Tasks = require(TASKS_PATH);
+
+  // Non-notifiable states return null
+  assert.equal(PG_Tasks.buildNotificationPayload(null), null);
+  for (const st of ['idle', 'preparing', 'confirming', 'running', 'cancelled']) {
+    assert.equal(PG_Tasks.buildNotificationPayload({ id: 't', status: st }), null);
+  }
+
+  // Completed (unsaved) -> explicitly mentions not auto-saved & manual confirmation
+  const doneNote = PG_Tasks.buildNotificationPayload({
+    id: 'task-201',
+    itemKey: 'ITEM201',
+    itemTitle: 'Scaling Laws for Neural Language Models',
+    action: 'paper',
+    status: 'completed',
+    startedAt: 1700030000000,
+    finishedAt: 1700030065000,
+    savedNoteId: null,
+    result: { secretGuide: 'DO_NOT_LEAK_RESULT' },
+    pageTexts: ['DO_NOT_LEAK_PAGE_TEXT'],
+    apiKey: 'sk-notif-secret-123456',
+  });
+  assert.ok(doneNote);
+  assert.equal(doneNote.status, 'completed');
+  assert.equal(doneNote.taskId, 'task-201');
+  assert.equal(doneNote.title.includes('已完成'), true);
+  assert.equal(doneNote.body.includes('Scaling Laws'), true);
+  assert.equal(doneNote.body.includes('1 分 5 秒'), true);
+  assert.equal(doneNote.body.includes('未自动保存'), true);
+  assert.equal(doneNote.body.includes('手动保存'), true);
+  assert.equal(JSON.stringify(doneNote).includes('DO_NOT_LEAK'), false);
+  assert.equal(JSON.stringify(doneNote).includes('sk-notif-secret'), false);
+  assertNoPercentOrEta(doneNote.title, 'notification completed title');
+  assertNoPercentOrEta(doneNote.body, 'notification completed body');
+
+  // Failed -> redacted error reason, no auto-save
+  const failNote = PG_Tasks.buildNotificationPayload({
+    id: 'task-202',
+    itemKey: 'ITEM202',
+    itemTitle: 'Failed Study',
+    action: 'review',
+    status: 'failed',
+    startedAt: 1700030100000,
+    finishedAt: 1700030112000,
+    error: 'HTTP 401 invalid token Bearer secretTokenValue99999 key sk-fail-secret-987654321',
+  });
+  assert.ok(failNote);
+  assert.equal(failNote.status, 'failed');
+  assert.equal(failNote.title.includes('失败'), true);
+  assert.equal(failNote.body.includes('Failed Study'), true);
+  assert.equal(failNote.body.includes('未自动保存'), true);
+  assert.equal(failNote.body.includes('Bearer [REDACTED]'), true);
+  assert.equal(failNote.body.includes('secretTokenValue99999'), false);
+  assert.equal(failNote.body.includes('sk-fail-secret-987654321'), false);
+  assertNoPercentOrEta(failNote.title, 'notification failed title');
+  assertNoPercentOrEta(failNote.body, 'notification failed body');
+
+  // Timed out -> clear timeout message, no auto-save, no % / ETA
+  const timeoutNote = PG_Tasks.buildNotificationPayload({
+    id: 'task-203',
+    itemKey: 'ITEM203',
+    itemTitle: 'Slow Monograph',
+    action: 'paper',
+    status: 'timed_out',
+    startedAt: 1700030200000,
+    finishedAt: 1700030560000,
+    error: '请求 1 / 2 等待超过 360 秒超时',
+  });
+  assert.ok(timeoutNote);
+  assert.equal(timeoutNote.status, 'timed_out');
+  assert.equal(timeoutNote.title.includes('超时'), true);
+  assert.equal(timeoutNote.body.includes('Slow Monograph'), true);
+  assert.equal(timeoutNote.body.includes('未自动保存'), true);
+  assert.equal(timeoutNote.body.includes('360 秒超时'), true);
+  assertNoPercentOrEta(timeoutNote.title, 'notification timeout title');
+  assertNoPercentOrEta(timeoutNote.body, 'notification timeout body');
+
+  // Verify minimal VM sandbox (no AbortController, no Intl) runs all P1 APIs cleanly
+  const minSandbox = { Date, Math, Error, TypeError, Object, Array, Number, String, Boolean, Set, Map };
+  const minCtx = vm.createContext(minSandbox);
+  vm.runInContext(TASKS_SRC, minCtx, { filename: 'src/lib/tasks.js' });
+  const vmApi = minCtx.PG_Tasks;
+  const vmMgr = vmApi.createTaskManager();
+  assert.equal(vmMgr.enqueueTask({ itemKey: 'VM1', itemTitle: 'VM Paper' }).added, true);
+  const vmHist = vmApi.appendHistory([], vmApi.createHistoryEntry({
+    id: 'vm-1',
+    itemTitle: 'VM Paper',
+    status: 'completed',
+    startedAt: 1700030000000,
+    finishedAt: 1700030010000,
+    model: 'deepseek-chat',
+    usage: { totalTokens: 500, perCall: [500] },
+  }), { now: 1700030020000 });
+  assert.equal(vmHist.length, 1);
+  assert.equal(vmApi.formatHistoryEntry(vmHist[0]).includes('500 tokens'), true);
+  assert.ok(vmApi.buildNotificationPayload(vmHist[0]).body.includes('未自动保存'));
+
+  console.log('  PASS: Background notification payload & VM compatibility');
+}
+
 function main() {
   testModuleLoading();
   testFullLifecycleAndSubscribers();
@@ -857,6 +1400,10 @@ function main() {
   testBackgroundAndNoCacheSessionRecovery();
   testSnapshotStripsSensitiveData();
   testInterruptedSnapshotRecovery();
+  testSerialQueueAndQueueFormatting();
+  testHistoryAllowlistAndSensitiveStripping();
+  testHistoryPruningAndUpdating();
+  testBackgroundNotificationPayload();
   console.log('\nAll tasks-test.cjs checks PASSED.');
 }
 
