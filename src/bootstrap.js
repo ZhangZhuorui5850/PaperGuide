@@ -3,6 +3,11 @@ const id = 'paperguide@local.zotero';
 const LIB_FILES = ['lib/anchors.js', 'lib/math.js', 'lib/prompts.js', 'lib/parse.js', 'lib/render.js', 'lib/tasks.js'];
 const MAX_CLIPS = 4;
 const ACTIVE_TASK_FILE = 'active-task.json';
+const HISTORY_FILE = 'history.json';
+const NOTE_EDITOR_URL = 'resource://zotero/note-editor/editor.html';
+const NOTE_EDITOR_BASE = 'resource://zotero/note-editor/';
+const XUL_NS = 'http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul';
+const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 const REQUEST_TIMEOUT_MS = 360000;
 const QUIT_TOPICS = ['quit-application-requested', 'quit-application-granted', 'quit-application'];
 
@@ -11,9 +16,12 @@ var taskManager = null;
 var appQuitting = false;
 var quitObserverRegistered = false;
 var snapshotWriteChain = Promise.resolve();
+var historyWriteChain = Promise.resolve();
 var currentTaskRun = null;
 var activeRunPromise = null;
+var notificationHook = null;
 const inFlightCancellers = new Set();
+const recordedHistoryIds = new Set();
 
 function bindGlobals() {
   if (globalThis.PG_Prompts) {
@@ -67,10 +75,15 @@ function resetTaskManager(opts) {
   currentTaskRun = null;
   activeRunPromise = null;
   inFlightCancellers.clear();
+  recordedHistoryIds.clear();
   taskManager = globalThis.PG_Tasks
     ? globalThis.PG_Tasks.createTaskManager({ defaultTimeoutMs: REQUEST_TIMEOUT_MS, ...(opts || {}) })
     : null;
   return taskManager;
+}
+
+function setNotificationHook(fn) {
+  notificationHook = typeof fn === 'function' ? fn : null;
 }
 
 bindGlobals();
@@ -139,19 +152,101 @@ function abortInFlightForQuit() {
   inFlightCancellers.clear();
 }
 
-function getParentMenuLabel(task) {
+function getParentMenuLabel(task, queueLen = 0) {
   const T = M().tasks;
-  if (!task || !T) return 'PaperGuide';
-  if (T.isActive(task)) return 'PaperGuide（进行中）';
-  if (task.status === T.STATES.COMPLETED && !task.savedNoteId) return 'PaperGuide（已完成）';
-  if (task.status === T.STATES.INTERRUPTED) return 'PaperGuide（上次中断）';
+  const q = Number.isInteger(queueLen) && queueLen > 0 ? queueLen : 0;
+  if (!T) return 'PaperGuide';
+  if (task && T.isActive(task)) {
+    return q > 0 ? 'PaperGuide（进行中·排队 ' + q + '）' : 'PaperGuide（进行中）';
+  }
+  if (task && task.status === T.STATES.COMPLETED && !task.savedNoteId) {
+    return q > 0 ? 'PaperGuide（已完成·排队 ' + q + '）' : 'PaperGuide（已完成）';
+  }
+  if (task && task.status === T.STATES.INTERRUPTED) return 'PaperGuide（上次中断）';
+  if (q > 0) return 'PaperGuide（排队 ' + q + '）';
   return 'PaperGuide';
 }
 
-function formatTaskMenuLabel(task, now) {
+function formatTaskMenuLabel(task, now, queueLen = 0) {
   const T = M().tasks;
   if (!T) return '任务状态：空闲';
-  return T.formatMenuLabel(task, now);
+  return T.formatMenuLabel(task, now, queueLen);
+}
+
+function showTaskProgressToast({ headline, title, description, icon, closeMs = 6000, onClick = null, payload = null }) {
+  if (typeof notificationHook === 'function') {
+    try {
+      notificationHook({ headline, title, description, icon, closeMs, payload });
+    } catch {}
+  }
+  if (typeof Zotero === 'undefined' || typeof Zotero.ProgressWindow !== 'function') {
+    return false;
+  }
+  try {
+    const pw = new Zotero.ProgressWindow({ closeOnClick: true });
+    pw.changeHeadline(headline || 'PaperGuide');
+    if (title) {
+      pw.addLines(title, icon || 'note');
+    }
+    if (description) {
+      pw.addDescription(description);
+    }
+    let capturedWin = null;
+    const wwObserver = (typeof Services !== 'undefined' && Services.ww && typeof onClick === 'function')
+      ? {
+          observe(subject, topic) {
+            if (topic === 'domwindowopened' && !capturedWin) {
+              capturedWin = subject;
+            }
+          },
+        }
+      : null;
+    if (wwObserver) {
+      try { Services.ww.registerNotification(wwObserver); } catch {}
+    }
+    try {
+      pw.show();
+    } finally {
+      if (wwObserver) {
+        try { Services.ww.unregisterNotification(wwObserver); } catch {}
+      }
+    }
+    if (capturedWin && typeof onClick === 'function') {
+      const bindClick = () => {
+        try {
+          capturedWin.addEventListener('mouseup', () => {
+            try { onClick(); } catch {}
+          }, { once: true });
+        } catch {}
+      };
+      if (capturedWin.document?.readyState === 'complete') bindClick();
+      else capturedWin.addEventListener?.('load', bindClick, { once: true });
+    }
+    // CRITICAL (Zotero 10 probed): startCloseTimer MUST be called AFTER pw.show().
+    pw.startCloseTimer(Number(closeMs) > 0 ? Number(closeMs) : 6000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function notifyBackgroundTaskOutcome(task) {
+  const T = M().tasks;
+  if (!T || !task || appQuitting) return false;
+  const isBg = Boolean(task.backgrounded || !panel || panel.closed);
+  if (!isBg) return false;
+  const payload = T.buildNotificationPayload(task);
+  if (!payload) return false;
+  const icon = task.status === T.STATES.COMPLETED ? 'journalArticle' : 'note';
+  return showTaskProgressToast({
+    headline: payload.title,
+    title: task.itemTitle || task.pdfName || '当前文献',
+    description: payload.body,
+    icon,
+    closeMs: 8000,
+    onClick: () => openTaskCenter(),
+    payload,
+  });
 }
 
 const quitObserver = {
@@ -225,8 +320,10 @@ async function startup({ rootURI }) {
   const taskStatusEntry = () => ({
     menuType: 'menuitem',
     onShowing: (e, c) => {
-      const t = getTaskManager()?.getTask() || null;
-      c.menuElem.setAttribute('label', formatTaskMenuLabel(t, Date.now()));
+      const mgr = getTaskManager();
+      const t = mgr?.getTask() || null;
+      const qLen = mgr?.getQueueLength ? mgr.getQueueLength() : 0;
+      c.menuElem.setAttribute('label', formatTaskMenuLabel(t, Date.now(), qLen));
       c.setVisible?.(true);
       c.setEnabled?.(true);
     },
@@ -240,8 +337,10 @@ async function startup({ rootURI }) {
       menus: [{
         menuType: 'submenu',
         onShowing: (e, c) => {
-          const t = getTaskManager()?.getTask() || null;
-          c.menuElem.setAttribute('label', getParentMenuLabel(t));
+          const mgr = getTaskManager();
+          const t = mgr?.getTask() || null;
+          const qLen = mgr?.getQueueLength ? mgr.getQueueLength() : 0;
+          c.menuElem.setAttribute('label', getParentMenuLabel(t, qLen));
         },
         menus: [
           taskStatusEntry(),
@@ -714,7 +813,485 @@ async function recoverInterruptedTask(customMgr) {
   }
 
   const probe = await probeInterruptedArtifacts(snapshot);
-  return mgr.restoreInterrupted(snapshot, probe);
+  const restored = mgr.restoreInterrupted(snapshot, probe);
+  if (restored) {
+    await recordTaskHistory(restored);
+  }
+  return restored;
+}
+
+function queueHistoryOp(fn) {
+  historyWriteChain = historyWriteChain.then(fn, fn).catch(() => {});
+  return historyWriteChain;
+}
+
+function flushHistoryQueue() {
+  return historyWriteChain;
+}
+
+function buildUsageForHistory(rawUsage) {
+  if (!rawUsage) return undefined;
+  if (Array.isArray(rawUsage)) {
+    const perCall = rawUsage.filter(n => typeof n === 'number' && Number.isInteger(n) && n > 0);
+    if (!perCall.length) return { totalTokens: null, perCall: [] };
+    return {
+      totalTokens: perCall.reduce((acc, n) => acc + n, 0),
+      perCall,
+    };
+  }
+  if (typeof rawUsage === 'object') return rawUsage;
+  return undefined;
+}
+
+async function readRawHistoryEntries() {
+  if (typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') return [];
+  const p = join(HISTORY_FILE);
+  if (!await IOUtils.exists(p)) return [];
+  try {
+    const data = await read(p);
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.entries)) return data.entries;
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+async function getHistorySettings(cfgOrNull) {
+  const T = M().tasks;
+  const fallback = {
+    enabled: true,
+    limit: T ? T.DEFAULT_HISTORY_LIMIT : 30,
+    maxAgeDays: T ? T.DEFAULT_HISTORY_MAX_AGE_DAYS : 30,
+  };
+  if (cfgOrNull && typeof cfgOrNull === 'object' && typeof cfgOrNull.historyEnabled === 'boolean') {
+    return {
+      enabled: cfgOrNull.historyEnabled,
+      limit: Number.isInteger(cfgOrNull.historyLimit) ? cfgOrNull.historyLimit : fallback.limit,
+      maxAgeDays: Number.isInteger(cfgOrNull.historyRetentionDays) ? cfgOrNull.historyRetentionDays : fallback.maxAgeDays,
+    };
+  }
+  if (typeof IOUtils !== 'undefined' && typeof PathUtils !== 'undefined' && M().prompts) {
+    try {
+      const settingsPath = join('settings.json');
+      if (await IOUtils.exists(settingsPath)) {
+        const stored = await read(settingsPath);
+        if (stored && typeof stored.raw === 'string') {
+          const parsed = config(stored.raw, false);
+          return {
+            enabled: parsed.historyEnabled !== false,
+            limit: Number.isInteger(parsed.historyLimit) ? parsed.historyLimit : fallback.limit,
+            maxAgeDays: Number.isInteger(parsed.historyRetentionDays) ? parsed.historyRetentionDays : fallback.maxAgeDays,
+          };
+        }
+      }
+    } catch {}
+  }
+  return fallback;
+}
+
+function notifyPanelHistoryChanged() {
+  if (panel && !panel.closed && typeof panel.__pgRefreshHistory === 'function') {
+    try { panel.__pgRefreshHistory(); } catch {}
+  }
+}
+
+async function readTaskHistory(opts) {
+  await historyWriteChain.catch(() => {});
+  const T = M().tasks;
+  if (!T) return [];
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const rawEntries = await readRawHistoryEntries();
+  const hs = await getHistorySettings(o.cfg || null);
+  return T.pruneHistory(rawEntries, {
+    limit: o.limit !== undefined ? o.limit : hs.limit,
+    maxAgeDays: o.maxAgeDays !== undefined ? o.maxAgeDays : hs.maxAgeDays,
+    ...(o.now !== undefined ? { now: o.now } : {}),
+  });
+}
+
+function recordTaskHistory(task, extra = {}) {
+  const T = M().tasks;
+  if (!T || !task || typeof task !== 'object') return historyWriteChain;
+  const ex = extra && typeof extra === 'object' ? extra : {};
+  const status = str(ex.status) ? ex.status.trim() : (str(task.status) ? task.status.trim() : '');
+  if (!T.TERMINAL_STATES.includes(status)) return historyWriteChain;
+  const dedupKey = str(task.id) ? task.id.trim() + ':' + status : '';
+  if (dedupKey && recordedHistoryIds.has(dedupKey)) return historyWriteChain;
+  if (dedupKey) recordedHistoryIds.add(dedupKey);
+
+  const taskSnap = { ...task };
+  return queueHistoryOp(async () => {
+    if (typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') return;
+    const hs = await getHistorySettings(ex.cfg || null);
+    if (!hs.enabled) return;
+
+    const rawUsage = ex.usage !== undefined ? ex.usage : taskSnap.result?.usage;
+    const usageObj = buildUsageForHistory(rawUsage);
+    const calls = ex.calls !== undefined
+      ? ex.calls
+      : (taskSnap.result?.fromCache || taskSnap.action === T.ACTIONS.RELAYOUT
+          ? 0
+          : (Array.isArray(rawUsage) ? rawUsage.length : undefined));
+    const entry = T.createHistoryEntry(taskSnap, {
+      status,
+      usage: usageObj,
+      calls,
+      error: ex.error !== undefined ? ex.error : taskSnap.error,
+      savedNoteId: ex.savedNoteId !== undefined ? ex.savedNoteId : taskSnap.savedNoteId,
+      ...(ex.now !== undefined ? { now: ex.now } : {}),
+    });
+    if (!entry || !entry.id) return;
+    const existing = await readRawHistoryEntries();
+    const next = T.appendHistory(existing, entry, {
+      limit: hs.limit,
+      maxAgeDays: hs.maxAgeDays,
+      ...(ex.now !== undefined ? { now: ex.now } : {}),
+    });
+    await write(join(HISTORY_FILE), { schemaVersion: T.HISTORY_SCHEMA_VERSION, entries: next });
+    notifyPanelHistoryChanged();
+  });
+}
+
+function updateTaskHistorySaved(taskId, noteId) {
+  const T = M().tasks;
+  if (!T || !str(taskId)) return historyWriteChain;
+  const targetId = taskId.trim();
+  return queueHistoryOp(async () => {
+    if (typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') return;
+    const p = join(HISTORY_FILE);
+    if (!await IOUtils.exists(p)) return;
+    const existing = await readRawHistoryEntries();
+    const found = existing.find(e => e && typeof e === 'object' && e.id === targetId);
+    if (!found) return;
+    const hs = await getHistorySettings(null);
+    const next = T.appendHistory(existing, { ...found, savedNoteId: noteId }, {
+      limit: hs.limit,
+      maxAgeDays: hs.maxAgeDays,
+    });
+    await write(p, { schemaVersion: T.HISTORY_SCHEMA_VERSION, entries: next });
+    notifyPanelHistoryChanged();
+  });
+}
+
+function clearTaskHistory() {
+  recordedHistoryIds.clear();
+  return queueHistoryOp(async () => {
+    if (typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') return;
+    await IOUtils.remove(join(HISTORY_FILE), { ignoreAbsent: true }).catch(() => {});
+    notifyPanelHistoryChanged();
+  });
+}
+
+function createPreviewMathRenderer(w) {
+  let iframe = null;
+  let readyPromise = null;
+  let destroyed = false;
+  let seq = 0;
+  let cssInjected = false;
+  let cleanupPending = null;
+
+  const sleep = ms => new Promise(resolve => {
+    const t = (typeof w?.setTimeout === 'function' ? w.setTimeout : setTimeout)(resolve, ms);
+    return t;
+  });
+
+  function extractTex(el) {
+    const isBlock = String(el.tagName || '').toLowerCase() === 'pre';
+    const raw = String(el.textContent || '').trim();
+    if (isBlock && raw.startsWith('$$') && raw.endsWith('$$') && raw.length > 4) {
+      return raw.slice(2, -2).trim();
+    }
+    if (!isBlock && raw.startsWith('$') && raw.endsWith('$') && raw.length > 2) {
+      return raw.slice(1, -1).trim();
+    }
+    return raw;
+  }
+
+  function applyReadableFallback(targetEl, tex) {
+    if (destroyed || !w || w.closed || !targetEl) return;
+    try {
+      const readable = M().math?.renderReadableMath ? M().math.renderReadableMath(tex) : tex;
+      const Parser = w.DOMParser || (typeof DOMParser !== 'undefined' ? DOMParser : null);
+      if (Parser && w.document?.importNode) {
+        const parsed = new Parser().parseFromString('<!doctype html><body>' + readable, 'text/html');
+        targetEl.replaceChildren(...Array.from(parsed.body.childNodes, n => w.document.importNode(n, true)));
+      } else {
+        targetEl.textContent = tex;
+      }
+      targetEl.classList?.add('pg-math-fallback');
+    } catch {
+      try { targetEl.textContent = tex; } catch {}
+    }
+  }
+
+  function injectKatexCss(editorDoc) {
+    if (cssInjected || destroyed || !w || w.closed || !w.document?.head) return;
+    if (w.document.getElementById('pg-katex-css')) {
+      cssInjected = true;
+      return;
+    }
+    const collected = [];
+    const sheets = editorDoc?.styleSheets ? Array.from(editorDoc.styleSheets) : [];
+    for (const sheet of sheets) {
+      let rules;
+      try { rules = sheet.cssRules; } catch { continue; }
+      if (!rules) continue;
+      for (const rule of Array.from(rules)) {
+        if (rule.type === 5) {
+          const rewritten = String(rule.cssText || '').replace(
+            /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi,
+            (full, _q, rawUrl) => {
+              const u = String(rawUrl || '').trim();
+              if (!u || /^(?:data:|resource:|chrome:|https?:|\/)/i.test(u)) return full;
+              return 'url("' + NOTE_EDITOR_BASE + u.replace(/^\.\//, '') + '")';
+            }
+          );
+          if (rewritten) collected.push(rewritten);
+        } else if (rule.type === 1) {
+          const sel = String(rule.selectorText || '');
+          const text = String(rule.cssText || '');
+          if (sel.includes('.katex') || (/\bbody\b/i.test(sel) && text.includes('katexEqnNo'))) {
+            collected.push(text);
+          }
+        }
+      }
+    }
+    if (!collected.length) return;
+    const styleEl = w.document.createElementNS(XHTML_NS, 'style');
+    styleEl.setAttribute('id', 'pg-katex-css');
+    styleEl.textContent = collected.join('\n');
+    w.document.head.appendChild(styleEl);
+    cssInjected = true;
+  }
+
+  function removeIframe() {
+    if (iframe) {
+      try {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      } catch {}
+      iframe = null;
+    }
+  }
+
+  async function ensureReady() {
+    if (destroyed || !w || w.closed) return false;
+    if (readyPromise) return readyPromise;
+    if (!w.document?.createElementNS || !w.document?.body) return false;
+
+    readyPromise = (async () => {
+      try {
+        const f = w.document.createElementNS(XUL_NS, 'iframe');
+        f.setAttribute('type', 'content');
+        f.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
+        w.document.body.appendChild(f);
+        iframe = f;
+        f.setAttribute('src', NOTE_EDITOR_URL);
+
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          if (destroyed || w.closed) return false;
+          try {
+            const cw = f.contentWindow;
+            const cd = f.contentDocument;
+            if (
+              cw?.location?.href === NOTE_EDITOR_URL &&
+              cd?.readyState === 'complete' &&
+              cd?.styleSheets?.length > 0
+            ) {
+              const firstRules = cd.styleSheets[0]?.cssRules;
+              if (firstRules && firstRules.length > 0) {
+                injectKatexCss(cd);
+                return true;
+              }
+            }
+          } catch {}
+          await sleep(40);
+        }
+        removeIframe();
+        return false;
+      } catch {
+        removeIframe();
+        return false;
+      }
+    })();
+
+    const ok = await readyPromise;
+    if (!ok) readyPromise = null;
+    return ok;
+  }
+
+  async function renderInContainer(container) {
+    const mySeq = ++seq;
+    if (cleanupPending) {
+      try { cleanupPending(); } catch {}
+      cleanupPending = null;
+    }
+    if (destroyed || !w || w.closed || !container?.querySelectorAll) {
+      return { rendered: 0, fallback: 0, total: 0 };
+    }
+
+    const targets = Array.from(container.querySelectorAll('span.math, pre.math')).filter(
+      el => !el.classList?.contains('pg-katex-rendered')
+    );
+    if (!targets.length) return { rendered: 0, fallback: 0, total: 0 };
+
+    const items = targets.map(el => ({
+      el,
+      isBlock: String(el.tagName || '').toLowerCase() === 'pre',
+      tex: extractTex(el),
+    }));
+
+    const fallbackAll = () => {
+      if (destroyed || w.closed || mySeq !== seq) return { rendered: 0, fallback: 0, total: items.length };
+      for (const item of items) applyReadableFallback(item.el, item.tex);
+      return { rendered: 0, fallback: items.length, total: items.length };
+    };
+
+    const ok = await ensureReady().catch(() => false);
+    if (destroyed || w.closed || mySeq !== seq) {
+      return { rendered: 0, fallback: 0, total: items.length };
+    }
+    if (!ok || !iframe?.contentWindow || !iframe?.contentDocument) {
+      return fallbackAll();
+    }
+
+    const escFn = M().math?.esc || (s => String(s));
+    const payload =
+      '<div data-schema-version="9">' +
+      items.map(it => (
+        it.isBlock
+          ? '<pre class="math">$$' + escFn(it.tex) + '$$</pre>'
+          : '<p><span class="math">$' + escFn(it.tex) + '$</span></p>'
+      )).join('') +
+      '</div>';
+
+    const instanceID = 'pg-math-' + mySeq + '-' + Date.now();
+    const iWin = iframe.contentWindow;
+    try {
+      const initDone = new Promise(resolve => {
+        let done = false;
+        const finish = val => {
+          if (done) return;
+          done = true;
+          try { iWin.removeEventListener('message', onMsg); } catch {}
+          try { w.removeEventListener('message', onMsg); } catch {}
+          if (timer) {
+            try { (w.clearTimeout || clearTimeout)(timer); } catch {}
+          }
+          if (cleanupPending === cancel) cleanupPending = null;
+          resolve(val);
+        };
+        const onMsg = ev => {
+          const data = ev?.data;
+          if (!data || typeof data !== 'object') return;
+          const fromEditor = ev.source === iWin;
+          const idMatches = data.instanceID === instanceID;
+          if (!idMatches && !(fromEditor && !data.instanceID)) return;
+          if (
+            data.type === 'initialized' ||
+            data.action === 'initialized' ||
+            data.message?.type === 'initialized' ||
+            data.message?.action === 'initialized'
+          ) {
+            finish(true);
+          }
+        };
+        const cancel = () => finish(false);
+        cleanupPending = cancel;
+        // CRITICAL (Zotero 10 probed): note-editor posts 'initialized' onto iframe.contentWindow.
+        iWin.addEventListener('message', onMsg);
+        w.addEventListener('message', onMsg);
+        const timer = (w.setTimeout || setTimeout)(() => finish(false), 5000);
+      });
+
+      iWin.postMessage({
+        instanceID,
+        message: {
+          action: 'init',
+          value: payload,
+          readOnly: true,
+          disableUI: true,
+          dir: 'ltr',
+          font: { fontFamily: 'sans-serif', fontSize: 15 },
+          contentViewMode: 'standard',
+          ftl: [],
+        },
+      }, '*');
+
+      await initDone;
+      if (destroyed || w.closed || mySeq !== seq) {
+        return { rendered: 0, fallback: 0, total: items.length };
+      }
+
+      const pollDeadline = Date.now() + 3000;
+      let nodes = [];
+      while (Date.now() < pollDeadline) {
+        if (destroyed || w.closed || mySeq !== seq) {
+          return { rendered: 0, fallback: 0, total: items.length };
+        }
+        nodes = Array.from(iframe.contentDocument.querySelectorAll('.math-node'));
+        if (nodes.length === items.length) {
+          const allSettled = nodes.every(n => {
+            const rb = n.querySelector('.math-render') || n;
+            return (
+              n.classList.contains('empty-math') ||
+              rb.classList.contains('parse-error') ||
+              Boolean(rb.querySelector('.katex, .katex-display, .katex-error'))
+            );
+          });
+          if (allSettled) break;
+        }
+        await sleep(25);
+      }
+
+      if (destroyed || w.closed || mySeq !== seq) {
+        return { rendered: 0, fallback: 0, total: items.length };
+      }
+      if (nodes.length !== items.length) {
+        return fallbackAll();
+      }
+
+      let rendered = 0;
+      let fallback = 0;
+      for (let i = 0; i < items.length; i++) {
+        const node = nodes[i];
+        const renderBox = node.querySelector('.math-render') || node;
+        const hasErr =
+          !renderBox ||
+          renderBox.classList.contains('parse-error') ||
+          node.classList.contains('empty-math') ||
+          Boolean(renderBox.querySelector('.katex-error'));
+        const katexEl = !hasErr
+          ? (renderBox.querySelector('.katex-display') || renderBox.querySelector('.katex'))
+          : null;
+        if (katexEl && w.document?.importNode) {
+          items[i].el.replaceChildren(w.document.importNode(katexEl, true));
+          items[i].el.classList.add('pg-katex-rendered');
+          rendered++;
+        } else {
+          applyReadableFallback(items[i].el, items[i].tex);
+          fallback++;
+        }
+      }
+      return { rendered, fallback, total: items.length };
+    } catch {
+      return fallbackAll();
+    }
+  }
+
+  function destroy() {
+    destroyed = true;
+    seq += 1;
+    if (cleanupPending) {
+      try { cleanupPending(); } catch {}
+      cleanupPending = null;
+    }
+    removeIframe();
+    readyPromise = null;
+  }
+
+  return { renderInContainer, destroy };
 }
 const hash = async value => Array.from(
   new Uint8Array(await crypto.subtle.digest('SHA-256', typeof value === 'string' ? new TextEncoder().encode(value) : value)),
@@ -1820,6 +2397,103 @@ function resolveTaskTarget(task) {
   return { item, pdf };
 }
 
+function isBlockedByUnsavedNoCache(task) {
+  const T = M().tasks;
+  if (!T || !task) return false;
+  return Boolean(
+    task.status === T.STATES.COMPLETED &&
+    task.result &&
+    !task.savedNoteId &&
+    task.cacheEnabled === false
+  );
+}
+
+function enqueuePaperTask(opts) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const mgr = o.manager || getTaskManager();
+  if (!mgr || !M().tasks) throw Error('任务管理器未初始化。');
+  const item = o.item;
+  if (!item || !item.isRegularItem?.() || item.deleted) {
+    throw Error('请选择有效的文献条目。');
+  }
+  const action = str(o.action) ? o.action.trim() : M().tasks.ACTIONS.PAPER;
+  let pdf = o.pdf || null;
+  if (!pdf && o.picked && o.picked.isPDFAttachment?.() && !o.picked.deleted) {
+    pdf = o.picked;
+  }
+  if (!pdf && typeof Zotero !== 'undefined' && Zotero.Items && typeof item.getAttachments === 'function') {
+    const atts = Zotero.Items.get(item.getAttachments()).filter(x => x?.isPDFAttachment() && !x.deleted);
+    if (atts.length === 1) pdf = atts[0];
+  }
+  return mgr.enqueueTask({
+    itemKey: item.key || '',
+    itemID: item.id ?? null,
+    libraryID: item.libraryID ?? null,
+    itemTitle: item.getField ? item.getField('title') : '',
+    pdfKey: pdf?.key || null,
+    pdfID: pdf?.id ?? null,
+    pdfName: pdf?.attachmentFilename || (pdf?.getField ? pdf.getField('title') : ''),
+    action,
+    review: o.review !== undefined ? Boolean(o.review) : action === 'review',
+    fresh: o.fresh !== undefined ? Boolean(o.fresh) : action === 'fresh',
+    full: o.full !== undefined ? Boolean(o.full) : true,
+  });
+}
+
+function advanceQueueIfReady(opts = {}) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const mgr = o.manager || getTaskManager();
+  if (!mgr || !M().tasks) return { advanced: false, reason: 'no_manager' };
+  if (appQuitting || closed) return { advanced: false, reason: 'quitting' };
+  if (mgr.isActive()) return { advanced: false, reason: 'active' };
+  if (mgr.getQueueLength() === 0) return { advanced: false, reason: 'empty' };
+
+  const cur = mgr.getTask();
+  if (!o.force && isBlockedByUnsavedNoCache(cur)) {
+    return { advanced: false, reason: 'unsaved_no_cache', task: cur };
+  }
+  if (
+    o.auto &&
+    !o.force &&
+    cur &&
+    cur.status === M().tasks.STATES.COMPLETED &&
+    cur.result &&
+    !cur.savedNoteId &&
+    panel &&
+    !panel.closed
+  ) {
+    return { advanced: false, reason: 'foreground_unsaved', task: cur };
+  }
+
+  const mainWin = typeof Zotero !== 'undefined' && typeof Zotero.getMainWindow === 'function'
+    ? Zotero.getMainWindow()
+    : null;
+  const hasUI = Boolean(mainWin && typeof mainWin.openDialog === 'function');
+  if (!hasUI && typeof o.runner !== 'function') {
+    return { advanced: false, reason: 'no_ui' };
+  }
+
+  while (mgr.getQueueLength() > 0) {
+    const next = mgr.shiftNextQueuedTask();
+    if (!next) break;
+    const { item, pdf } = resolveTaskTarget(next);
+    if (!item) continue;
+
+    if (typeof o.runner === 'function') {
+      o.runner(next, { item, pdf });
+      return { advanced: true, queued: next, item, pdf };
+    }
+
+    if (panel && !panel.closed) {
+      panel.__pgForceClosing = true;
+      panel.close();
+    }
+    openDialogWindow(item, pdf, next.action, { fromQueue: true });
+    return { advanced: true, queued: next, item, pdf };
+  }
+  return { advanced: false, reason: 'missing_items' };
+}
+
 function runBackgroundTask(opts) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const mgr = o.manager || getTaskManager();
@@ -1934,17 +2608,36 @@ function runBackgroundTask(opts) {
         summary: lastStatusMsg || '导读已生成',
       });
       await clearTaskSnapshot(taskId);
+      const completedTask = mgr.getTask();
+      if (completedTask && completedTask.id === taskId) {
+        const usedCalls = res?.fromCache || action === 'relayout'
+          ? 0
+          : (Array.isArray(res?.usage) ? res.usage.length : undefined);
+        await recordTaskHistory(completedTask, { cfg, usage: res?.usage, calls: usedCalls });
+        notifyBackgroundTaskOutcome(completedTask);
+      }
+      if (!appQuitting && !closed && mgr.getQueueLength() > 0) {
+        advanceQueueIfReady({ auto: true, manager: mgr });
+      }
       return res;
     } catch (e) {
       if (appQuitting || isQuittingError(e)) {
         return null;
       }
       if (isCancelledError(e)) {
-        if (mgr.isCurrent(taskId)) {
+        const wasCurrent = mgr.isCurrent(taskId);
+        if (wasCurrent) {
           mgr.cancelTask(taskId, e.message || '用户取消任务');
+        }
+        const curTask = mgr.getTask();
+        if (curTask && curTask.id === taskId && curTask.status === M().tasks?.STATES?.CANCELLED) {
+          await recordTaskHistory(curTask, { cfg });
         }
         if (!mgr.isActive()) {
           await clearTaskSnapshot(taskId);
+          if (!appQuitting && !closed && mgr.getQueueLength() > 0) {
+            advanceQueueIfReady({ auto: true, manager: mgr });
+          }
         }
         return null;
       }
@@ -1953,12 +2646,28 @@ function runBackgroundTask(opts) {
           mgr.timeoutTask(taskId, e.message);
         }
         await clearTaskSnapshot(taskId);
+        const timedOutTask = mgr.getTask();
+        if (timedOutTask && timedOutTask.id === taskId) {
+          await recordTaskHistory(timedOutTask, { cfg });
+          notifyBackgroundTaskOutcome(timedOutTask);
+        }
+        if (!appQuitting && !closed && mgr.getQueueLength() > 0) {
+          advanceQueueIfReady({ auto: true, manager: mgr });
+        }
         return null;
       }
       if (mgr.isCurrent(taskId)) {
         mgr.failTask(taskId, { error: e });
       }
       await clearTaskSnapshot(taskId);
+      const failedTask = mgr.getTask();
+      if (failedTask && failedTask.id === taskId) {
+        await recordTaskHistory(failedTask, { cfg });
+        notifyBackgroundTaskOutcome(failedTask);
+      }
+      if (!appQuitting && !closed && mgr.getQueueLength() > 0) {
+        advanceQueueIfReady({ auto: true, manager: mgr });
+      }
       return null;
     } finally {
       if (activeRunPromise === promise) {
@@ -1971,7 +2680,7 @@ function runBackgroundTask(opts) {
   return { taskId, token, promise };
 }
 
-function openDialogWindow(item, picked, action) {
+function openDialogWindow(item, picked, action, setupOpts = null) {
   const win = Zotero.getMainWindow();
   const w = panel = win.openDialog(
     'chrome://paperguide/content/window.xhtml',
@@ -1981,7 +2690,7 @@ function openDialogWindow(item, picked, action) {
   w.__pgForceClosing = false;
   w.__pgItemID = item ? item.id : null;
   w.addEventListener('load', () => {
-    setup(w, item, picked, action).catch(e => {
+    setup(w, item, picked, action, setupOpts || {}).catch(e => {
       const el = w.document.getElementById('status');
       if (el) {
         el.textContent = '无法打开 · ' + e.message;
@@ -2022,10 +2731,78 @@ function openTaskCenter() {
 function launch(action) {
   const win = Zotero.getMainWindow();
   const mgr = getTaskManager();
+  const tab = win.Zotero_Tabs;
+  const reader = Zotero.Reader.getByTabID(tab.selectedID);
+  const selection = reader ? [Zotero.Items.get(reader.itemID)] : win.ZoteroPane.getSelectedItems();
+  const picked = selection.length === 1 ? selection[0] : null;
+  let item = picked?.isRegularItem() ? picked : picked?.parentItem;
+  if (!item?.isRegularItem() || item.deleted) item = null;
+
   if (mgr && mgr.isActive()) {
-    openTaskCenter();
+    const activeTask = mgr.getTask();
+    const isQueueableAction = ['paper', 'review', 'relayout', 'fresh'].includes(action);
+    const isSamePaper = Boolean(
+      activeTask &&
+      item &&
+      ((activeTask.itemID != null && activeTask.itemID === item.id) ||
+        (activeTask.itemKey && activeTask.itemKey === item.key))
+    );
+    if (!isQueueableAction || !item || isSamePaper) {
+      openTaskCenter();
+      return;
+    }
+    const ps = Services.prompt;
+    const pWin = (panel && !panel.closed) ? panel : win;
+    const curTitle = activeTask?.itemTitle ? '《' + activeTask.itemTitle + '》' : '当前文献';
+    const nextTitle = item.getField('title') ? '《' + item.getField('title') + '》' : '所选文献';
+    // CRITICAL (Zotero 10 confirmed): Esc ALWAYS returns 1 (BUTTON_POS_1).
+    // Slot 0 (default): 加入串行队列 | Slot 1 (Esc): 查看当前任务 | Slot 2: 取消
+    const flags =
+      (ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING) +
+      (ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING) +
+      (ps.BUTTON_POS_2 * ps.BUTTON_TITLE_IS_STRING) +
+      ps.BUTTON_POS_0_DEFAULT;
+    const choice = ps.confirmEx(
+      pWin,
+      'PaperGuide · 任务进行中',
+      '当前正在处理' + curTitle + '。\n\n' +
+      '是否将' + nextTitle + '加入串行队列？队列任务会在前序任务结束后按序打开，联网发送前仍会弹窗确认范围与预计调用次数。',
+      flags,
+      '加入串行队列',
+      '查看当前任务',
+      '取消',
+      null,
+      { value: false }
+    );
+    if (choice === 0) {
+      const res = enqueuePaperTask({ item, picked, action, manager: mgr });
+      if (res.duplicate) {
+        showTaskProgressToast({
+          headline: 'PaperGuide · 串行队列',
+          title: item.getField('title') || '所选文献',
+          description: res.reason === 'active'
+            ? '该文献任务正在进行中，未重复加入。'
+            : '该文献已在串行队列中，未重复加入。',
+          closeMs: 4000,
+          onClick: () => openTaskCenter(),
+        });
+      } else {
+        showTaskProgressToast({
+          headline: 'PaperGuide · 已加入串行队列',
+          title: item.getField('title') || '所选文献',
+          description: '当前排队 ' + mgr.getQueueLength() + ' 篇，前序任务结束后将按序处理。',
+          closeMs: 4500,
+          onClick: () => openTaskCenter(),
+        });
+      }
+      return;
+    }
+    if (choice === 1) {
+      openTaskCenter();
+    }
     return;
   }
+
   if (panel && !panel.closed) {
     panel.focus();
     if (action === 'settings') {
@@ -2036,12 +2813,6 @@ function launch(action) {
     panel.__pgForceClosing = true;
     panel.close();
   }
-  const tab = win.Zotero_Tabs;
-  const reader = Zotero.Reader.getByTabID(tab.selectedID);
-  const selection = reader ? [Zotero.Items.get(reader.itemID)] : win.ZoteroPane.getSelectedItems();
-  const picked = selection.length === 1 ? selection[0] : null;
-  let item = picked?.isRegularItem() ? picked : picked?.parentItem;
-  if (!item?.isRegularItem() || item.deleted) item = null;
   if (action === 'settings') item = null;
   if (!item && action !== 'settings') {
     win.alert('PaperGuide · 请只选中一篇文献或它的正文 PDF。游离附件需先关联父条目。');
@@ -2050,10 +2821,11 @@ function launch(action) {
   openDialogWindow(item, picked, action);
 }
 
-async function setup(w, item, picked, action) {
+async function setup(w, item, picked, action, setupOpts = {}) {
   const d = w.document, $ = i => d.getElementById(i);
   const mgr = getTaskManager();
   const T = M().tasks;
+  const mathRenderer = createPreviewMathRenderer(w);
   w.__pgItemID = item ? item.id : null;
 
   const status = (msg, err = false) => {
@@ -2129,6 +2901,7 @@ async function setup(w, item, picked, action) {
       if (choice === 2) {
         mgr.cancelTask(t?.id, '关闭窗口时取消任务');
         clearTaskSnapshot(t?.id);
+        recordTaskHistory(mgr.getTask());
         return true;
       }
       lastCancelCloseAt = Date.now();
@@ -2231,6 +3004,8 @@ async function setup(w, item, picked, action) {
     $('who').textContent =
       cfg.provider + ' · ' + cfg.settings['阅读范围'] +
       (cfg.settings['论文结构'] && cfg.settings['论文结构'] !== '自动' ? ' · ' + cfg.settings['论文结构'] : '');
+    // Render KaTeX offline in preview DOM only; `html` remains pure Zotero schema v9 math markup.
+    mathRenderer.renderInContainer($('preview')).catch(() => {});
   }
 
   async function local(enable) {
@@ -2269,6 +3044,7 @@ async function setup(w, item, picked, action) {
     baseRecord = null,
     reuseParts = false,
     preferPending = false,
+    skipOverwriteConfirm = false,
   }) {
     if (!item) {
       status('PaperGuide · 当前无关联文献条目，无法发起任务。', true);
@@ -2281,7 +3057,7 @@ async function setup(w, item, picked, action) {
       return;
     }
     const prev = mgr ? mgr.getTask() : null;
-    if (prev && prev.status === T?.STATES?.COMPLETED && prev.result && !prev.savedNoteId) {
+    if (!skipOverwriteConfirm && prev && prev.status === T?.STATES?.COMPLETED && prev.result && !prev.savedNoteId) {
       const prevTitle = prev.itemTitle ? '《' + prev.itemTitle + '》' : '上一篇文献';
       const noCacheWarn = prev.cacheEnabled === false
         ? '\n\n注意：该结果在“关闭本地缓存”模式下生成，仅保存在本次会话内存中，覆盖后将无法找回。'
@@ -2384,9 +3160,111 @@ async function setup(w, item, picked, action) {
     }
   }
 
+  function syncQueueUI(task, active) {
+    const box = $('queueBox');
+    if (!box || !mgr) return;
+    const queue = mgr.getQueue ? mgr.getQueue() : [];
+    if (!queue.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    $('queueTitle').textContent = '串行队列（' + queue.length + ' 篇待处理）';
+    const pausedNoCache = !active && isBlockedByUnsavedNoCache(task);
+    const pausedForeground = !active && !pausedNoCache && Boolean(
+      task && task.status === T.STATES.COMPLETED && task.result && !task.savedNoteId
+    );
+    if ($('queueNotice')) {
+      $('queueNotice').hidden = !pausedNoCache && !pausedForeground;
+      $('queueNotice').textContent = pausedNoCache
+        ? '请先保存当前结果（当前关闭了本地缓存，覆盖后将无法找回），再点击「开始下一篇」继续队列。'
+        : (pausedForeground
+            ? '当前预览尚未保存笔记；点击「新建子笔记」后会自动继续队列，也可直接点「开始下一篇」。'
+            : '');
+    }
+    if ($('queueNext')) {
+      $('queueNext').hidden = active;
+      $('queueNext').disabled = active || uiBusy;
+    }
+    if ($('queueClear')) {
+      $('queueClear').disabled = false;
+    }
+    const list = $('queueList');
+    if (list) {
+      const rows = queue.map((q, idx) => {
+        const row = d.createElementNS(XHTML_NS, 'div');
+        row.className = 'queueRow';
+        const titleSpan = d.createElementNS(XHTML_NS, 'span');
+        titleSpan.className = 'queueRowTitle';
+        titleSpan.textContent = (idx + 1) + '. 《' + (q.itemTitle || q.pdfName || '文献') + '》';
+        const modeSpan = d.createElementNS(XHTML_NS, 'span');
+        modeSpan.className = 'queueRowMode';
+        modeSpan.textContent = q.modeLabel || T.getModeLabel(q.action, q);
+        const rmBtn = d.createElementNS(XHTML_NS, 'button');
+        rmBtn.textContent = '移除';
+        rmBtn.onclick = () => {
+          mgr.removeQueuedTask(q.queueId);
+          syncTaskUI();
+        };
+        row.appendChild(titleSpan);
+        row.appendChild(modeSpan);
+        row.appendChild(rmBtn);
+        return row;
+      });
+      list.replaceChildren(...rows);
+    }
+  }
+
+  async function refreshHistoryUI() {
+    if (w.closed || !$('historyList') || !T) return;
+    const entries = await readTaskHistory();
+    if (w.closed || !$('historyList')) return;
+    if ($('historyClear')) $('historyClear').disabled = entries.length === 0;
+    if (!entries.length) {
+      const empty = d.createElementNS(XHTML_NS, 'p');
+      empty.className = 'historyEmpty';
+      empty.textContent = '暂无任务历史记录。';
+      $('historyList').replaceChildren(empty);
+      return;
+    }
+    const rows = entries.map(entry => {
+      const row = d.createElementNS(XHTML_NS, 'div');
+      let cls = 'historyRow';
+      if (entry.status === T.STATES.FAILED || entry.status === T.STATES.TIMED_OUT) cls += ' status-error';
+      else if (entry.status === T.STATES.CANCELLED || entry.status === T.STATES.INTERRUPTED) cls += ' status-warn';
+      row.className = cls;
+
+      const textSpan = d.createElementNS(XHTML_NS, 'span');
+      textSpan.className = 'historyRowText';
+      textSpan.textContent = T.formatHistoryEntry(entry);
+      row.appendChild(textSpan);
+
+      const target = resolveTaskTarget(entry);
+      if (target.item) {
+        const locateBtn = d.createElementNS(XHTML_NS, 'button');
+        locateBtn.textContent = '定位文献';
+        locateBtn.onclick = () => {
+          try {
+            Zotero.getMainWindow().ZoteroPane.selectItem(target.item.id);
+          } catch {}
+        };
+        row.appendChild(locateBtn);
+      }
+      return row;
+    });
+    $('historyList').replaceChildren(...rows);
+  }
+
+  w.__pgRefreshHistory = () => {
+    if (!w.closed && $('historyBox') && !$('historyBox').hidden) {
+      refreshHistoryUI().catch(() => {});
+    }
+  };
+
   function syncTaskUI(ev) {
     if (w.closed || !T) return;
     const task = mgr ? mgr.getTask() : null;
+    const queueLen = mgr?.getQueueLength ? mgr.getQueueLength() : 0;
     const active = Boolean(task && T.isActive(task));
     updateTickTimer(active);
     syncControlDisabled();
@@ -2395,7 +3273,7 @@ async function setup(w, item, picked, action) {
     if (!bar) return;
 
     if (!task) {
-      if (!taskCenterMode) {
+      if (!taskCenterMode && queueLen === 0) {
         bar.hidden = true;
         return;
       }
@@ -2408,16 +3286,20 @@ async function setup(w, item, picked, action) {
       $('taskElapsed').textContent = '';
       $('taskPhase').hidden = true;
       $('taskDetail').hidden = false;
-      $('taskDetail').textContent = '空闲状态 · 从 Zotero 菜单选择论文即可开始新任务。';
+      $('taskDetail').textContent = queueLen > 0
+        ? '空闲状态 · 串行队列中有 ' + queueLen + ' 篇待处理，可点击下方「开始下一篇」。'
+        : '空闲状态 · 从 Zotero 菜单选择论文即可开始新任务。';
       $('taskBtns').hidden = true;
       for (const b of ['taskBg', 'taskCancel', 'taskPreview', 'taskRetry', 'taskDismiss']) {
         if ($(b)) $(b).hidden = true;
       }
+      syncQueueUI(null, false);
       if (!item) renderNoItemPlaceholder(null);
       return;
     }
 
     bar.hidden = false;
+    syncQueueUI(task, active);
     const nowMs = Date.now();
     const elapsedMs = task.startedAt ? Math.max(0, (task.finishedAt || nowMs) - task.startedAt) : 0;
 
@@ -2545,16 +3427,16 @@ async function setup(w, item, picked, action) {
 
     // Sync status banner on terminal transitions or while active
     if (active) {
-      status(T.formatStatusSummary(task, nowMs), false);
+      status(T.formatStatusSummary(task, nowMs, queueLen), false);
     } else if (ev && ['fail', 'timeout', 'cancel'].includes(ev.type)) {
-      status(T.formatStatusSummary(task, nowMs), true);
+      status(T.formatStatusSummary(task, nowMs, queueLen), true);
     } else if (ev && ev.type === 'complete' && task.result) {
       if (isSameItem && renderedTaskId !== task.id) {
         applyCompletedPreview(task, false).catch(e => {
           status('PaperGuide · 渲染结果失败：' + e.message, true);
         });
       } else if (!isSameItem) {
-        status(T.formatStatusSummary(task, nowMs), false);
+        status(T.formatStatusSummary(task, nowMs, queueLen), false);
       }
     }
   }
@@ -2569,6 +3451,7 @@ async function setup(w, item, picked, action) {
       w.clearInterval(tickTimer);
       tickTimer = null;
     }
+    try { mathRenderer.destroy(); } catch {}
     try { unsub(); } catch {}
     if (panel === w) panel = null;
     w.__pgForceClosing = false;
@@ -2603,6 +3486,7 @@ async function setup(w, item, picked, action) {
     if (!t || !T.isActive(t)) return;
     mgr.cancelTask(t.id, '用户取消任务');
     clearTaskSnapshot(t.id);
+    recordTaskHistory(mgr.getTask());
     syncTaskUI();
   };
 
@@ -2675,6 +3559,61 @@ async function setup(w, item, picked, action) {
     syncTaskUI();
     status('已清除上次任务状态 · 当前空闲。');
   };
+
+  if ($('queueNext')) {
+    $('queueNext').onclick = () => {
+      if (!mgr || mgr.isActive() || mgr.getQueueLength() === 0) return;
+      const cur = mgr.getTask();
+      if (isBlockedByUnsavedNoCache(cur)) {
+        const curTitle = cur?.itemTitle ? '《' + cur.itemTitle + '》' : '当前文献';
+        const ok = Services.prompt.confirm(
+          w,
+          'PaperGuide · 覆盖未保存结果',
+          '当前有未保存的已完成导读结果（' + curTitle + '），且已关闭本地缓存，覆盖后将无法找回。\n\n确认跳过保存并开始队列中的下一篇？'
+        );
+        if (!ok) return;
+        advanceQueueIfReady({ force: true, manager: mgr });
+        return;
+      }
+      advanceQueueIfReady({ force: false, manager: mgr });
+    };
+  }
+  if ($('queueClear')) {
+    $('queueClear').onclick = () => {
+      if (!mgr) return;
+      const n = mgr.clearQueue();
+      syncTaskUI();
+      if (n > 0) status('已清空串行队列（移除 ' + n + ' 篇）。');
+    };
+  }
+  if ($('historyToggle')) {
+    $('historyToggle').onclick = () => {
+      const box = $('historyBox');
+      if (!box) return;
+      box.hidden = !box.hidden;
+      if (!box.hidden) {
+        refreshHistoryUI().catch(() => {});
+      }
+    };
+  }
+  if ($('historyClose')) {
+    $('historyClose').onclick = () => {
+      if ($('historyBox')) $('historyBox').hidden = true;
+    };
+  }
+  if ($('historyClear')) {
+    $('historyClear').onclick = async () => {
+      const ok = Services.prompt.confirm(
+        w,
+        'PaperGuide · 清除任务历史',
+        '确定要永久清除全部本地任务历史吗？此操作不会删除 Zotero 笔记或已缓存导读。'
+      );
+      if (!ok) return;
+      await clearTaskHistory();
+      await refreshHistoryUI();
+      status('已清除全部本地任务历史。');
+    };
+  }
 
   $('preview').addEventListener('click', ev => {
     const link = ev.target.closest?.('a');
@@ -2783,11 +3722,15 @@ async function setup(w, item, picked, action) {
       record === t.result
     ) {
       mgr.markSaved(t.id, n.id);
+      updateTaskHistorySaved(t.id, n.id);
     }
     status('已新建子笔记。旧笔记未变。');
     try {
       await Zotero.getMainWindow().ZoteroPane.selectItem(n.id);
       closeWindowSafely();
+      if (!appQuitting && !closed && mgr && mgr.getQueueLength() > 0) {
+        advanceQueueIfReady({ auto: true, manager: mgr });
+      }
     } catch {
       status('已保存，请在父条目下查看。');
     }
@@ -2858,9 +3801,14 @@ async function setup(w, item, picked, action) {
   if (files.length > 1 && !current()) {
     status('检测到多个 PDF，请在上方选择正文，避免选到补充材料。');
   } else if (action === 'relayout') {
-    $('relayout').click();
-  }
-  if (action === 'fresh') {
+    startManagedAction({ taskAction: 'relayout', fresh: false, skipOverwriteConfirm: Boolean(setupOpts?.fromQueue) });
+  } else if (setupOpts?.fromQueue && ['paper', 'review', 'fresh'].includes(action)) {
+    startManagedAction({
+      taskAction: action,
+      fresh: action === 'fresh',
+      skipOverwriteConfirm: true,
+    });
+  } else if (action === 'fresh') {
     status('请核对笔记类型后点“重新生成”。新结果只会另存为子笔记。');
   }
 }

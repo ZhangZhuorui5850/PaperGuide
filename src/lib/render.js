@@ -58,6 +58,83 @@
     return applyBoldSafe(base);
   }
 
+  function isEscapedBackslash(s, idx) {
+    let bs = 0;
+    for (let i = idx - 1; i >= 0 && s[i] === '\\'; i--) bs++;
+    return bs % 2 === 1;
+  }
+
+  function splitParagraphsPreservingBlockMath(text) {
+    const input = String(text || '');
+    if (!input) return [];
+    const out = [];
+    let buf = '';
+    let i = 0;
+
+    function flushProse() {
+      if (!buf) return;
+      for (const part of buf.split(/\r?\n+/)) {
+        const trimmed = part.trim();
+        if (trimmed) out.push(trimmed);
+      }
+      buf = '';
+    }
+
+    while (i < input.length) {
+      if (input[i] === '$' && input[i + 1] === '$' && !isEscapedBackslash(input, i)) {
+        let end = -1;
+        for (let j = i + 2; j < input.length - 1; j++) {
+          if (input[j] === '$' && input[j + 1] === '$' && !isEscapedBackslash(input, j)) {
+            end = j;
+            break;
+          }
+        }
+        if (end > i + 2 && input.slice(i + 2, end).trim()) {
+          flushProse();
+          out.push(input.slice(i, end + 2));
+          i = end + 2;
+          continue;
+        }
+      }
+      if (input[i] === '\\' && input[i + 1] === '[' && !isEscapedBackslash(input, i)) {
+        let end = -1;
+        for (let j = i + 2; j < input.length - 1; j++) {
+          if (input[j] === '\\' && input[j + 1] === ']' && !isEscapedBackslash(input, j)) {
+            end = j;
+            break;
+          }
+        }
+        if (end > i + 2 && input.slice(i + 2, end).trim()) {
+          flushProse();
+          out.push(input.slice(i, end + 2));
+          i = end + 2;
+          continue;
+        }
+      }
+      buf += input[i];
+      i++;
+    }
+    flushProse();
+    return out;
+  }
+
+  function wrapParagraphSafe(html) {
+    if (!html) return '';
+    if (!html.includes('<pre class="math">')) return '<p>' + html + '</p>';
+    const parts = html.split(/(<pre class="math">[\s\S]*?<\/pre>)/g);
+    let out = '';
+    for (const part of parts) {
+      if (!part) continue;
+      if (part.startsWith('<pre class="math">')) {
+        out += part;
+      } else {
+        const cleaned = part.replace(/^(?:\s|<br\s*\/?>)+|(?:\s|<br\s*\/?>)+$/gi, '');
+        if (cleaned) out += '<p>' + cleaned + '</p>';
+      }
+    }
+    return out;
+  }
+
   function ah(url, label) {
     return '<a href="' + esc(url) + '">' + esc(label) + '</a>';
   }
@@ -419,15 +496,23 @@
         '<small style="color:#516865;">' + esc(caption) + '</small></p>';
     }
 
-    return '<li><p>' + kindBadge + linksHtml + '　<strong>' + formatInline(item.label.trim()) + '</strong>' +
-      (lines.length ? '<br />' + lines.join('<br />') : '') +
-      '</p>' + cropHtml + '</li>';
+    return '<li>' +
+      wrapParagraphSafe(
+        kindBadge + linksHtml + '　<strong>' + formatInline(item.label.trim()) + '</strong>' +
+        (lines.length ? '<br />' + lines.join('<br />') : '')
+      ) +
+      cropHtml + '</li>';
   }
 
   function renderParagraphs(text, inlineFormat) {
-    const paras = String(text || '').split(/\r?\n+/).map(s => s.trim()).filter(Boolean);
+    if (!inlineFormat) {
+      const paras = String(text || '').split(/\r?\n+/).map(s => s.trim()).filter(Boolean);
+      if (!paras.length) return '';
+      return paras.map(p => '<p>' + esc(p) + '</p>').join('');
+    }
+    const paras = splitParagraphsPreservingBlockMath(text);
     if (!paras.length) return '';
-    return paras.map(p => '<p>' + (inlineFormat ? formatInline(p) : esc(p)) + '</p>').join('');
+    return paras.map(p => wrapParagraphSafe(formatInline(p))).join('');
   }
 
   function renderLimits(limits) {
@@ -441,10 +526,10 @@
     }
     if (!lines.length) return '';
     if (lines.length === 1) {
-      return '<h3>⚠️ 局限与边界条件</h3><p>' + formatInline(lines[0]) + '</p>';
+      return '<h3>⚠️ 局限与边界条件</h3>' + wrapParagraphSafe(formatInline(lines[0]));
     }
     return '<h3>⚠️ 局限与边界条件</h3><ul>' +
-      lines.map(l => '<li><p>' + formatInline(l) + '</p></li>').join('') +
+      lines.map(l => '<li>' + wrapParagraphSafe(formatInline(l)) + '</li>').join('') +
       '</ul>';
   }
 
@@ -562,7 +647,7 @@
         if (features.length) {
           sections.push(
             '<h3>' + (review ? '🗂 领域框架与分类思路' : '✨ 本文值得关注的地方') + '</h3><ul>' +
-            features.map(v => '<li><p>' + formatInline(v.trim()) + '</p></li>').join('') +
+            features.map(v => '<li>' + wrapParagraphSafe(formatInline(v.trim())) + '</li>').join('') +
             '</ul>'
           );
         }
@@ -587,8 +672,10 @@
           sections.push(
             '<h3>🗺️ 推荐阅读路线</h3><ol>' +
             route.map(p =>
-              '<li><p>' + renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong><br />' +
-              formatInline(p.why.trim()) + '</p></li>'
+              '<li>' + wrapParagraphSafe(
+                renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong><br />' +
+                formatInline(p.why.trim())
+              ) + '</li>'
             ).join('') +
             '</ol>'
           );
@@ -626,7 +713,7 @@
         if (on('引导问题') && questions.length) {
           sections.push(
             '<h3>' + (review ? '🔎 比较与追读问题' : '🔎 带着问题读原文') + '</h3><ol>' +
-            questions.map(q => '<li><p>' + formatInline(q.trim()) + '</p></li>').join('') +
+            questions.map(q => '<li>' + wrapParagraphSafe(formatInline(q.trim())) + '</li>').join('') +
             '</ol>'
           );
         }
@@ -736,9 +823,11 @@
       const absLabel = zh
         ? (machine ? ('中文摘要 · ' + (str(provider) ? provider.trim() : 'AI')) : '摘要翻译')
         : '摘要';
-      const absParas = abstractText.split(/\r?\n+/).map(p => p.trim()).filter(Boolean);
+      const absParas = zh
+        ? splitParagraphsPreservingBlockMath(abstractText)
+        : abstractText.split(/\r?\n+/).map(p => p.trim()).filter(Boolean);
       const absHtml = absParas.length > 1
-        ? absParas.map(p => '<p>' + (zh ? formatInline(p) : esc(p)) + '</p>').join('')
+        ? absParas.map(p => (zh ? wrapParagraphSafe(formatInline(p)) : '<p>' + esc(p) + '</p>')).join('')
         : (zh ? formatInline(absParas[0]) : esc(absParas[0]));
       if (absParas.length > 1) {
         s += '<tr><td style="color:#193c47;background-color:#fff6e4;padding:8px;word-break:normal;overflow-wrap:break-word;"><strong>' +

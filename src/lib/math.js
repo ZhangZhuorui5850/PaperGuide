@@ -97,6 +97,10 @@
   const STARTS_LATIN_RE = new RegExp(`^[${LATIN_NUM_RANGE}]`);
   const ENDS_LATIN_RE = new RegExp(`[${LATIN_NUM_END_RANGE}]$`);
 
+  const CJK_CHAR_RE = new RegExp(`[${CJK_RANGE}]`);
+  const MATH_TEXT_CMD_RE = /\\(?:text|textrm|textbf|textit|mathrm|mathbf|mbox|operatorname)\{[^{}]*\}/g;
+  const MATH_SIGNAL_RE = /[\\_^=+\-*/<>|()[\]{}±×÷≤≥≠≈∼∝∈∉⊂⊆∪∩→←⇒⇐∂∇∑∫∏√∞∀∃·′'!~:α-ωΑ-ΩΔΓΛΩΦΠΨΣΘΞ]/;
+
   const KNOWN_MATH_STEMS = 'MSE|MAE|RMSE|MAPE|Re|Nu|Pe|Pr|St|CFL|KL|ELBO';
   const MATH_STEM_PART = `(?:${KNOWN_MATH_STEMS}|[a-zA-Zα-ωΑ-ΩΔΓΛΩΦΠΨΣΘΞ])`;
   const PROSE_VAR_SUB_RE = new RegExp(
@@ -178,6 +182,28 @@
     return stack.length === 0;
   }
 
+  function hasBalancedLeftRight(str) {
+    let depth = 0;
+    for (let i = 0; i < str.length; i++) {
+      if (str[i] === '\\') {
+        const rest = str.slice(i + 1);
+        if (/^left(?![a-zA-Z])/.test(rest)) {
+          depth++;
+          i += 4;
+          continue;
+        }
+        if (/^right(?![a-zA-Z])/.test(rest)) {
+          depth--;
+          if (depth < 0) return false;
+          i += 5;
+          continue;
+        }
+        i++;
+      }
+    }
+    return depth === 0;
+  }
+
   function isValidLatexForNode(latex, block) {
     if (typeof latex !== 'string') return false;
     const trimmed = latex.trim();
@@ -187,6 +213,7 @@
     if (hasUnescapedDollar(trimmed)) return false;
     if (!hasBalancedBraces(trimmed)) return false;
     if (!hasMatchingEnvironments(trimmed)) return false;
+    if (!hasBalancedLeftRight(trimmed)) return false;
     return true;
   }
 
@@ -296,10 +323,46 @@
     if (/^\d/.test(content) && nextCharAfterClose && /\d/.test(nextCharAfterClose)) {
       return true;
     }
-    if (/^\d+(?:[.,]\d+)?(?:\s*[kKmMbB])?(?:\s*(?:[-–—/,]|to|and|or|per)\s*)?$/.test(content)) {
+    if (/^\d+(?:[.,]\d+)?\s*[kKmMbB]$/.test(content)) {
+      return true;
+    }
+    if (/^\d+(?:[.,]\d+)?(?:\s*[kKmMbB])?\s*(?:[-–—~\/,]|to|and|or|per)\s*$/i.test(content)) {
       return true;
     }
     return false;
+  }
+
+  function isLikelyInlineMath(content, isExplicitDelimiter) {
+    if (typeof content !== 'string') return false;
+    const trimmed = content.trim();
+    if (!trimmed) return false;
+
+    // Reject bare CJK outside explicit LaTeX text commands (guards pure Chinese spans and stray $ across Chinese prose)
+    const withoutTextCmds = trimmed.replace(MATH_TEXT_CMD_RE, '');
+    if (CJK_CHAR_RE.test(withoutTextCmds)) {
+      return false;
+    }
+
+    // Any LaTeX command, sub/sup, operator/relation, bracket/paren, or math/Greek symbol is valid math
+    if (MATH_SIGNAL_RE.test(trimmed)) {
+      return true;
+    }
+
+    // Reject obvious multi-word English prose phrases without any math signals
+    const words = trimmed.split(/[\s,.;?]+/).filter(Boolean);
+    if (words.length === 0) return false;
+
+    const multiLetterWords = words.filter((w) => /^[a-zA-Z]{2,}$/.test(w));
+    if (multiLetterWords.length >= 2 && multiLetterWords.some((w) => w.length >= 3)) {
+      return false;
+    }
+
+    // Single long lowercase English word without math markers in ambiguous $...$
+    if (!isExplicitDelimiter && words.length === 1 && /^[a-z]{5,}$/.test(words[0])) {
+      return false;
+    }
+
+    return true;
   }
 
   function tokenizeMathAndUrls(input, allowMathNodes) {
@@ -358,6 +421,53 @@
         }
       }
 
+      // Block math \[...\]
+      if (input[i] === '\\' && input[i + 1] === '[' && !isEscapedAt(input, i)) {
+        let end = -1;
+        for (let j = i + 2; j < input.length - 1; j++) {
+          if (input[j] === '\\' && input[j + 1] === ']' && !isEscapedAt(input, j)) {
+            end = j;
+            break;
+          }
+        }
+        if (end > i + 2) {
+          const content = input.slice(i + 2, end);
+          if (content.trim()) {
+            flushProse();
+            const rendered = allowMathNodes
+              ? formatMathNode(content, true)
+              : renderReadableMath(content);
+            tokens.push({ type: 'rawHtml', value: rendered });
+            i = end + 2;
+            continue;
+          }
+        }
+      }
+
+      // Inline math \(...\)
+      if (input[i] === '\\' && input[i + 1] === '(' && !isEscapedAt(input, i)) {
+        let end = -1;
+        for (let j = i + 2; j < input.length - 1; j++) {
+          if (input[j] === '\n' || input[j] === '\r') break;
+          if (input[j] === '\\' && input[j + 1] === ')' && !isEscapedAt(input, j)) {
+            end = j;
+            break;
+          }
+        }
+        if (end > i + 2) {
+          const content = input.slice(i + 2, end);
+          if (content.trim() && isLikelyInlineMath(content, true)) {
+            flushProse();
+            const rendered = allowMathNodes
+              ? formatMathNode(content, false)
+              : renderReadableMath(content);
+            tokens.push({ type: 'rawHtml', value: rendered });
+            i = end + 2;
+            continue;
+          }
+        }
+      }
+
       // Inline math $...$
       if (
         input[i] === '$' &&
@@ -380,12 +490,11 @@
           const content = input.slice(i + 1, end);
           const prevChar = i > 0 ? input[i - 1] : '';
           const nextChar = end + 1 < input.length ? input[end + 1] : '';
-          if (!looksLikeCurrencySpan(content, prevChar, nextChar)) {
+          if (!looksLikeCurrencySpan(content, prevChar, nextChar) && isLikelyInlineMath(content, false)) {
             flushProse();
-            const rendered =
-              allowMathNodes && isComplexLatex(content)
-                ? formatMathNode(content, false)
-                : renderReadableMath(content);
+            const rendered = allowMathNodes
+              ? formatMathNode(content, false)
+              : renderReadableMath(content);
             tokens.push({ type: 'rawHtml', value: rendered });
             i = end + 1;
             continue;
@@ -556,7 +665,7 @@
       return formatInline(input, options);
     }
 
-    // Extract multi-line $$...$$ blocks first so newlines inside them stay intact
+    // Extract multi-line $$...$$ and \[...\] blocks first so newlines inside them stay intact
     const blocks = [];
     let buf = '';
     let i = 0;
@@ -566,6 +675,28 @@
         let end = -1;
         for (let j = i + 2; j < input.length - 1; j++) {
           if (input[j] === '$' && input[j + 1] === '$' && !isEscapedAt(input, j)) {
+            end = j;
+            break;
+          }
+        }
+        if (end > i + 2 && input.slice(i + 2, end).trim()) {
+          if (buf) {
+            blocks.push({ type: 'lines', value: buf });
+            buf = '';
+          }
+          const inner = input.slice(i + 2, end);
+          blocks.push({
+            type: 'mathBlock',
+            value: allowMathNodes ? formatMathNode(inner, true) : renderReadableMath(inner),
+          });
+          i = end + 2;
+          continue;
+        }
+      }
+      if (input[i] === '\\' && input[i + 1] === '[' && !isEscapedAt(input, i)) {
+        let end = -1;
+        for (let j = i + 2; j < input.length - 1; j++) {
+          if (input[j] === '\\' && input[j + 1] === ']' && !isEscapedAt(input, j)) {
             end = j;
             break;
           }
@@ -606,6 +737,7 @@
     esc,
     formatInline,
     formatMathNode,
+    renderReadableMath,
     isComplexLatex,
     normalizeSpacing,
     formatText,

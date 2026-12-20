@@ -10,6 +10,7 @@ const {
   esc,
   formatInline,
   formatMathNode,
+  renderReadableMath,
   isComplexLatex,
   normalizeSpacing,
   formatText,
@@ -41,17 +42,56 @@ test('2. Simple prose variables and scientific notation render as safe sub/sup',
   assert.equal(formatInline('参数 \\lambda 与 \\Delta t'), '参数 λ 与 Δt');
 });
 
-test('3. Simple $...$ spans use clean HTML Unicode + sub/sup instead of math nodes', () => {
-  assert.equal(formatInline('$N_u$'), 'N<sub>u</sub>');
-  assert.equal(formatInline('$L^2$'), 'L<sup>2</sup>');
-  assert.equal(formatInline('$\\lambda_1$'), 'λ<sub>1</sub>');
-  assert.equal(formatInline('$10^{-3}$'), '10<sup>−3</sup>');
-  assert.equal(formatInline('$\\Delta t$'), 'Δt');
+test('3. Valid inline $...$ expressions emit native KaTeX math nodes (and allowMathNodes:false degrades cleanly)', () => {
+  assert.equal(formatInline('$N_u$'), '<span class="math">$N_u$</span>');
+  assert.equal(formatInline('$N_f$'), '<span class="math">$N_f$</span>');
+  assert.equal(formatInline('$MSE_u$'), '<span class="math">$MSE_u$</span>');
+  assert.equal(formatInline('$L^2$'), '<span class="math">$L^2$</span>');
+  assert.equal(formatInline('$\\lambda_1$'), '<span class="math">$\\lambda_1$</span>');
+  assert.equal(formatInline('$10^{-3}$'), '<span class="math">$10^{-3}$</span>');
+  assert.equal(formatInline('$\\Delta t$'), '<span class="math">$\\Delta t$</span>');
+  assert.equal(formatInline('$x$'), '<span class="math">$x$</span>');
+  assert.equal(formatInline('$u(t, x)$'), '<span class="math">$u(t, x)$</span>');
+  assert.equal(formatInline('$u_t + u u_x = 0$'), '<span class="math">$u_t + u u_x = 0$</span>');
+  assert.equal(formatInline('$f(x) = ax + b$'), '<span class="math">$f(x) = ax + b$</span>');
+  assert.equal(formatInline('$x = 1$'), '<span class="math">$x = 1$</span>');
+  assert.equal(formatInline('$a + b$'), '<span class="math">$a + b$</span>');
+
+  // allowMathNodes: false preserves readable HTML fallback
+  assert.equal(formatInline('$N_u$', { allowMathNodes: false }), 'N<sub>u</sub>');
+  assert.equal(formatInline('$L^2$', { allowMathNodes: false }), 'L<sup>2</sup>');
+  assert.equal(formatInline('$\\lambda_1$', { allowMathNodes: false }), 'λ<sub>1</sub>');
+  assert.equal(formatInline('$10^{-3}$', { allowMathNodes: false }), '10<sup>−3</sup>');
+  assert.equal(formatInline('$\\Delta t$', { allowMathNodes: false }), 'Δt');
+
+  // isComplexLatex remains backward-compatible
   assert.equal(isComplexLatex('N_u'), false);
   assert.equal(isComplexLatex('L^2'), false);
   assert.equal(isComplexLatex('\\lambda_1'), false);
   assert.equal(isComplexLatex('10^{-3}'), false);
   assert.equal(isComplexLatex('\\Delta t'), false);
+});
+
+test('3b. Standard LaTeX \\(...\\) and \\[...\\] delimiters render as native math nodes', () => {
+  assert.equal(formatInline('\\(u_t + u u_x = 0\\)'), '<span class="math">$u_t + u u_x = 0$</span>');
+  assert.equal(formatInline('\\( u(t, x) \\)'), '<span class="math">$u(t, x)$</span>');
+  assert.equal(
+    formatInline('控制方程\\(f(x) = ax + b\\)所示'),
+    '控制方程 <span class="math">$f(x) = ax + b$</span> 所示'
+  );
+  assert.equal(
+    formatInline('\\[\\frac{\\partial u}{\\partial t} + u \\frac{\\partial u}{\\partial x} = 0\\]'),
+    '<pre class="math">$$\\frac{\\partial u}{\\partial t} + u \\frac{\\partial u}{\\partial x} = 0$$</pre>'
+  );
+
+  // allowMathNodes: false degrades \(...\) and \[...\] cleanly
+  const inlineFallback = formatInline('\\(\\lambda_1 + \\lambda_2\\)', { allowMathNodes: false });
+  assert.equal(inlineFallback.includes('<span class="math">'), false);
+  assert.equal(inlineFallback, 'λ<sub>1</sub> + λ<sub>2</sub>');
+
+  const blockFallback = formatInline('\\[\\frac{a}{b}\\]', { allowMathNodes: false });
+  assert.equal(blockFallback.includes('<pre class="math">'), false);
+  assert.equal(blockFallback, 'a/b');
 });
 
 test('4. Snake_case identifiers and URLs are NOT mangled', () => {
@@ -105,6 +145,20 @@ test('6. Malformed/unbalanced LaTeX falls back cleanly without broken math nodes
 
   const ctrlChar = formatMathNode('\\frac{a}{b}\x00', false);
   assert.equal(ctrlChar.includes('<span class="math">'), false);
+
+  const unbalancedLeft = formatInline('$\\left( x + 1$');
+  assert.equal(unbalancedLeft.includes('<span class="math">'), false);
+
+  const brokenParenInline = formatInline('\\(\\frac{a}{b\\)');
+  assert.equal(brokenParenInline.includes('<span class="math">'), false);
+
+  const nestedDollarBlock = formatInline('\\[$x$\\]');
+  assert.equal(nestedDollarBlock.includes('<pre class="math">'), false);
+
+  // Exported renderReadableMath provides safe readable fallback directly
+  assert.equal(renderReadableMath('\\frac{a}{b}'), 'a/b');
+  assert.equal(renderReadableMath('\\lambda_1 + 10^{-3}'), 'λ<sub>1</sub> + 10<sup>−3</sup>');
+  assert.equal(renderReadableMath('<script>1</script>').includes('<script>'), false);
 });
 
 test('7. Zero XSS across prose, bold, inline math, and block math', () => {
@@ -127,6 +181,14 @@ test('7. Zero XSS across prose, bold, inline math, and block math', () => {
   const xss5 = formatInline('$$\\frac{<script>1</script>}{2}$$');
   assert.equal(xss5.includes('<script>'), false);
   assert.equal(xss5, '<pre class="math">$$\\frac{&lt;script&gt;1&lt;/script&gt;}{2}$$</pre>');
+
+  const xss6 = formatInline('\\(<img src=x onerror=alert(1)>\\)');
+  assert.equal(xss6.includes('<img'), false);
+  assert.equal(xss6.includes('&lt;img'), true);
+
+  const xss7 = formatInline('\\[\\frac{<script>1</script>}{2}\\]');
+  assert.equal(xss7.includes('<script>'), false);
+  assert.equal(xss7, '<pre class="math">$$\\frac{&lt;script&gt;1&lt;/script&gt;}{2}$$</pre>');
 });
 
 test('8. CJK-Latin spacing works gently without breaking HTML tags or existing spaces', () => {
@@ -142,15 +204,38 @@ test('8. CJK-Latin spacing works gently without breaking HTML tags or existing s
   );
 });
 
-test('9. Currency values are NOT treated as LaTeX math', () => {
+test('9. Currency values and non-math prose spans are NOT treated as LaTeX math', () => {
   assert.equal(formatInline('预算为 $100'), '预算为 $100');
   assert.equal(formatInline('单价 $5.50 每次'), '单价 $5.50 每次');
+  assert.equal(formatInline('融资 $1.5M 完成'), '融资 $1.5M 完成');
   assert.equal(formatInline('Costs $100 and $200 total'), 'Costs $100 and $200 total');
+  assert.equal(formatInline('cost $50 and $60'), 'cost $50 and $60');
   assert.equal(formatInline('Price range $10-$20'), 'Price range $10-$20');
+  assert.equal(formatInline('区间 $5–$10 内'), '区间 $5–$10 内');
+  assert.equal(formatInline('从$50到$60'), '从$50 到$60');
+  assert.equal(formatInline('从$50到$60').includes('class="math"'), false);
   assert.equal(formatInline('Costs $100 and $200').includes('class="math"'), false);
+
+  // Mixed currency and valid math in the same sentence
+  assert.equal(
+    formatInline('价格$50–$100，方程$x + 1 = 2$'),
+    '价格$50–$100，方程 <span class="math">$x + 1 = 2$</span>'
+  );
+
+  // Pure Chinese or plain English prose spans must NOT become math nodes
+  assert.equal(formatInline('$hello world this is prose$').includes('class="math"'), false);
+  assert.equal(formatInline('\\(hello world this is prose\\)').includes('class="math"'), false);
+  assert.equal(formatInline('$纯中文说明$').includes('class="math"'), false);
+  assert.equal(formatInline('\\(纯中文\\)').includes('class="math"'), false);
+
+  // Explicit LaTeX \text{...} with CJK inside valid equation DOES become a math node
+  assert.equal(
+    formatInline('$\\text{总损失} = MSE_u + MSE_f$'),
+    '<span class="math">$\\text{总损失} = MSE_u + MSE_f$</span>'
+  );
 });
 
-test('10. formatText handles multi-line prose and multi-line block math', () => {
+test('10. formatText handles multi-line prose and multi-line $$...$$ / \\[...\\] block math', () => {
   const multi = [
     '第一行图1',
     '$$',
@@ -163,6 +248,18 @@ test('10. formatText handles multi-line prose and multi-line block math', () => 
     out,
     '第一行图 1<pre class="math">$$\\frac{\\partial u}{\\partial t} = 0$$</pre>第二行式 (3)'
   );
+
+  const multiBracket = [
+    '控制方程图1',
+    '\\[',
+    'u_t + u u_x = \\nu u_{xx}',
+    '\\]',
+    '边界条件式(4)',
+  ].join('\n');
+  assert.equal(
+    formatText(multiBracket),
+    '控制方程图 1<pre class="math">$$u_t + u u_x = \\nu u_{xx}$$</pre>边界条件式 (4)'
+  );
 });
 
 test('11. Zotero-style script loading exposes globalThis.PG_Math', () => {
@@ -172,7 +269,9 @@ test('11. Zotero-style script loading exposes globalThis.PG_Math', () => {
   vm.runInNewContext(code, sandbox);
   assert.equal(typeof sandbox.PG_Math, 'object');
   assert.equal(typeof sandbox.PG_Math.formatInline, 'function');
+  assert.equal(typeof sandbox.PG_Math.renderReadableMath, 'function');
   assert.equal(sandbox.PG_Math.formatInline('MSE_u'), 'MSE<sub>u</sub>');
+  assert.equal(sandbox.PG_Math.formatInline('$MSE_u$'), '<span class="math">$MSE_u$</span>');
 });
 
 console.log(`math-test: ${passed} tests passed`);

@@ -39,7 +39,7 @@ async function listJsonFiles() {
   const children = await IOUtils.getChildren(dir);
   return children
     .map(p => String(p).split(/[\\/]/).pop() || '')
-    .filter(name => name.endsWith('.json'))
+    .filter(name => name.endsWith('.json') && name !== HISTORY_FILE)
     .sort();
 }
 async function readToolsMenuState(win) {
@@ -712,6 +712,176 @@ async function trial() {
     await IOUtils.remove(partPath, { ignoreAbsent: true }).catch(() => {});
     getTaskManager().dismissTask();
     await report('pg001-crash-recover ok reusable=1/2 remainingCalls=2 orphanCleaned=true netCalls=0');
+  }
+
+  // PG-002 Check 6: Live offline KaTeX rendering in preview window (inline + block + fallback + plain button untouched)
+  {
+    const mgr = resetTaskManager();
+    const cfgMath = config(defaults, false);
+    const runMath = runBackgroundTask({
+      item,
+      pdf,
+      cfg: cfgMath,
+      action: 'paper',
+      fresh: true,
+      transport: async (_c, _k, _sys, _content, usage) => {
+        usage.push(1800);
+        return {
+          paperType: 'numerical',
+          title: 'PG-002 预览窗口标准公式真机测试',
+          abstract: '在预算 $100 内求解 $u_t + u u_x = 0$ 与 \\(f(x) = ax + b\\)。',
+          focus: '核验行内公式 $L^2$ 与块级公式在预览窗的离线 KaTeX 渲染，变量 my_var_name 不被误改。',
+          mechanism: '控制方程如下：\n$$\n\\frac{\\partial u}{\\partial t} + \\lambda_1 u \\frac{\\partial u}{\\partial x} = 0\n$$\n此外受损公式 $\\frac{1}{$ 安全降级。',
+          route: [{ page: 5, label: '第 2 节', anchor: '2. Problem setup', why: '核对问题定义' }],
+          visuals: [
+            {
+              kind: 'equation',
+              page: 3,
+              label: '式 (3)',
+              anchor: '(3)',
+              why: '方程 $u_t + u u_x = 0$',
+              reading: '变量 $u(t, x)$ 的物理意义',
+              numbers: '误差 $10^{-3}$',
+              supports: '验证预览与笔记一致',
+            },
+          ],
+          questions: ['检查 $\\lambda_1$ 的作用？'],
+        };
+      },
+    });
+    await runMath.promise;
+    await flushHistoryQueue();
+
+    openTaskCenter();
+    const katexInfo = await waitFor(() => {
+      if (!panel || panel.closed) return null;
+      const doc = panel.document;
+      const styleEl = doc.getElementById('pg-katex-css');
+      const rendered = doc.querySelectorAll('#preview .pg-katex-rendered .katex');
+      const displayRendered = doc.querySelectorAll('#preview pre.math.pg-katex-rendered .katex-display');
+      if (!styleEl || rendered.length < 3 || displayRendered.length < 1) return null;
+      const rect = rendered[0].getBoundingClientRect();
+      if (!rect || rect.height <= 0 || rect.width <= 0) return null;
+      const localBtn = doc.getElementById('local');
+      const btnBg = localBtn ? panel.getComputedStyle(localBtn).backgroundColor : '';
+      return {
+        renderedCount: rendered.length,
+        displayCount: displayRendered.length,
+        firstSize: Math.round(rect.width) + 'x' + Math.round(rect.height),
+        btnBg,
+        hasCurrency: (doc.getElementById('preview').textContent || '').includes('$100'),
+        hasSnake: (doc.getElementById('preview').textContent || '').includes('my_var_name'),
+        hasKatexError: doc.querySelectorAll('#preview .katex-error').length,
+      };
+    }, 15000, 'PG-002 preview offline KaTeX render');
+
+    assert(katexInfo.renderedCount >= 3, 'Expected >= 3 KaTeX rendered nodes in preview');
+    assert(katexInfo.displayCount >= 1, 'Expected >= 1 KaTeX display block in preview');
+    assert(katexInfo.btnBg && katexInfo.btnBg !== 'rgba(0, 0, 0, 0)', 'editor.css must NOT clobber #local button: ' + katexInfo.btnBg);
+    assert(katexInfo.hasCurrency, 'Currency $100 must remain intact in preview');
+    assert(katexInfo.hasSnake, 'Snake_case my_var_name must remain intact in preview');
+    assert(katexInfo.hasKatexError === 0, 'Broken LaTeX must fall back without leaving .katex-error');
+
+    panel.__pgForceClosing = true;
+    panel.close();
+    await waitFor(() => !panel || panel.closed, 5000, 'close panel after PG-002 KaTeX check');
+    await report('pg002-preview-katex ok count=' + katexInfo.renderedCount + ' display=' + katexInfo.displayCount + ' size=' + katexInfo.firstSize + ' btnBg=' + katexInfo.btnBg);
+  }
+
+  // PG-001 P1 Check 7: Live serial queue UI, real Zotero.ProgressWindow background toast, and clearable history panel
+  {
+    const item2 = new Zotero.Item('journalArticle');
+    item2.setField('title', 'Queued Second Paper for PG-001 P1');
+    item2.setField('abstractNote', 'Second paper abstract for serial queue live verification.');
+    await item2.saveTx();
+
+    const mgr = resetTaskManager();
+    const toasts = [];
+    setNotificationHook(info => toasts.push(info));
+
+    const gateQ = makeDeferred();
+    const startedQ = makeDeferred();
+    const cfgQ = config(defaults, false);
+    const runQ = runBackgroundTask({
+      item,
+      pdf,
+      cfg: cfgQ,
+      action: 'paper',
+      fresh: true,
+      transport: async (_c, _k, _sys, _content, usage) => {
+        usage.push(2100);
+        startedQ.resolve();
+        return await gateQ.promise;
+      },
+    });
+    await startedQ.promise;
+    mgr.markBackground(runQ.taskId);
+
+    const enq = enqueuePaperTask({ item: item2, action: 'paper', manager: mgr });
+    assert(enq.added === true && enq.duplicate === false, 'Enqueue second paper failed');
+    const enqDup = enqueuePaperTask({ item: item2, action: 'paper', manager: mgr });
+    assert(enqDup.added === false && enqDup.duplicate === true, 'Duplicate enqueue must be rejected');
+
+    const qMenu = await readToolsMenuState(win);
+    assert(qMenu.parentLabel.includes('排队 1'), 'Parent menu must reflect queue count: ' + qMenu.parentLabel);
+    assert(qMenu.statusLabel.includes('另有 1 篇排队'), 'Status menu must reflect queue count: ' + qMenu.statusLabel);
+    assertNoPercentOrEta(qMenu.statusLabel, 'queued menu');
+
+    // Release background task -> triggers real Zotero.ProgressWindow toast & writes history.json
+    gateQ.resolve({
+      paperType: 'general',
+      title: '队列与通知测试完成',
+      abstract: '译文摘要',
+      focus: '验证后台通知与历史记录。',
+      route: [{ page: 5, label: '第 2 节', anchor: '2. Problem setup', why: '核对' }],
+      questions: ['问题？'],
+    });
+    await runQ.promise;
+    await flushHistoryQueue();
+    setNotificationHook(null);
+
+    assert(toasts.length >= 1 && toasts[0].payload?.status === 'completed', 'Background notification hook must fire');
+    // Clean any auto-advanced window or open fresh task center to inspect history UI
+    if (panel && !panel.closed) {
+      panel.__pgForceClosing = true;
+      panel.close();
+      await waitFor(() => !panel || panel.closed, 5000, 'close panel before history UI check');
+    }
+    mgr.clearQueue();
+
+    const histPath = join(HISTORY_FILE);
+    assert(await IOUtils.exists(histPath), 'history.json must exist after completed tasks');
+    const histRaw = await IOUtils.readUTF8(histPath);
+    assert(!histRaw.includes('data:image/jpeg'), 'history.json must never contain page images');
+    assert(!histRaw.includes('2. Problem setup'), 'history.json must never contain PDF body text');
+
+    openTaskCenter();
+    const histDoc = await waitFor(() => {
+      if (!panel || panel.closed) return null;
+      const doc = panel.document;
+      if (typeof doc?.getElementById('historyToggle')?.onclick !== 'function') return null;
+      return doc;
+    }, 10000, 'historyToggle button ready');
+
+    histDoc.getElementById('historyToggle').click();
+    await waitFor(() => {
+      const box = histDoc.getElementById('historyBox');
+      if (!box || box.hidden) return false;
+      return histDoc.querySelectorAll('#historyList .historyRow').length >= 1;
+    }, 5000, 'historyBox rows rendered');
+    const rowCountBeforeClear = histDoc.querySelectorAll('#historyList .historyRow').length;
+
+    await clearTaskHistory();
+    await flushHistoryQueue();
+    assert(!(await IOUtils.exists(histPath)), 'history.json must be deleted after clearTaskHistory()');
+    await waitFor(() => {
+      return (histDoc.getElementById('historyList')?.textContent || '').includes('暂无任务历史记录');
+    }, 5000, 'historyBox updated after clear');
+
+    panel.__pgForceClosing = true;
+    panel.close();
+    await waitFor(() => !panel || panel.closed, 5000, 'close panel after P1 queue/history check');
+    await report('pg001-p1-queue-toast-history ok toasts=' + toasts.length + ' rowsBeforeClear=' + rowCountBeforeClear + ' cleared=true');
   }
 
   return report('done');
