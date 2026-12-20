@@ -28,6 +28,10 @@ hr{border:0;border-bottom:1px solid #dce5e3}
 #preview table{width:100%;border-collapse:collapse;margin:6px 0;table-layout:auto}
 #preview pre.math{background:#f7f9fa;border:1px solid #dbe4e2;border-radius:6px;padding:8px 10px;overflow-x:auto;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 #preview span.math{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;background:#f4f7f8;padding:0 3px;border-radius:3px}
+#preview pre.math.pg-katex-rendered{background:#f8fbfa;padding:6px 12px;font-family:inherit;font-size:inherit}
+#preview pre.math.pg-katex-rendered .katex-display{margin:.35em 0}
+#preview span.math.pg-katex-rendered{background:transparent;padding:0;font-family:inherit;font-size:inherit}
+#preview .pg-math-fallback{font-family:inherit}
 #status{padding:9px 22px;background:#e0eeeb;white-space:pre-line;overflow-wrap:anywhere;max-height:118px;overflow:auto}
 #status.error{color:#8e3b24;background:#fff0e0}
 #taskBar{padding:11px 22px;background:#f7fbfa;border-bottom:1px solid #d5e2df;display:flex;flex-direction:column;gap:6px}
@@ -50,6 +54,28 @@ hr{border:0;border-bottom:1px solid #dce5e3}
 #taskBar.state-warn #taskDetail{color:#6d470d}
 #taskBtns{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
 #taskBtns button{padding:4px 10px;font-size:13px}
+#queueBox{margin-top:4px;padding-top:8px;border-top:1px dashed #c8dad6;display:flex;flex-direction:column;gap:5px}
+#queueHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:600;color:#274f4c}
+#queueTitle{margin-right:auto}
+#queueHead button{padding:3px 9px;font-size:12px}
+#queueNotice{font-size:12px;color:#8a4f08;background:#fff5df;border:1px solid #ebd09b;border-radius:6px;padding:5px 9px}
+#queueList{display:flex;flex-direction:column;gap:4px;max-height:116px;overflow:auto}
+.queueRow{display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 8px;background:rgba(255,255,255,.8);border:1px solid #dce8e5;border-radius:6px}
+.queueRowTitle{flex:1;overflow-wrap:anywhere;color:#183e41}
+.queueRowMode{color:#4a6663;white-space:nowrap}
+.queueRow button{padding:2px 7px;font-size:11px}
+#historyBox{padding:11px 22px;background:#fafcfb;border-bottom:1px solid #d5e2df;display:flex;flex-direction:column;gap:6px;max-height:240px}
+#historyHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#historyHead strong{font-size:13px;color:#143638;margin-right:auto}
+#historyHead button{padding:3px 9px;font-size:12px}
+#historyNote{font-size:12px;color:#516865}
+#historyList{display:flex;flex-direction:column;gap:4px;overflow:auto}
+.historyRow{display:flex;align-items:center;gap:8px;font-size:12px;padding:5px 9px;background:white;border:1px solid #dde7e4;border-radius:6px}
+.historyRowText{flex:1;overflow-wrap:anywhere;color:#1c3d3f}
+.historyRow.status-error{border-color:#ebcac0;background:#fffaf8}
+.historyRow.status-warn{border-color:#ead6ae;background:#fffdf6}
+.historyRow button{padding:2px 8px;font-size:11px;white-space:nowrap}
+.historyEmpty{margin:2px 0;font-size:12px;color:#5a706d}
 button.danger{color:#9c2f1b;border-color:#dfa89c;background:#fff8f6}
 button.danger:hover{background:#fde9e4}
 footer{border-top:1px solid #dbe4e2;border-bottom:0}
@@ -75,6 +101,7 @@ label{font-weight:600}
 <header>
   <b class="brand">PaperGuide</b>
   <button id="back">笔记预览</button>
+  <button id="historyToggle">任务历史</button>
   <button id="settings">阅读设置</button>
 </header>
 <section id="taskBar" aria-label="任务状态" hidden="hidden">
@@ -93,6 +120,24 @@ label{font-weight:600}
     <button id="taskRetry" class="go" hidden="hidden">重试（先看范围）</button>
     <button id="taskDismiss" hidden="hidden">清除状态</button>
   </div>
+  <div id="queueBox" hidden="hidden">
+    <div id="queueHead">
+      <span id="queueTitle">串行队列</span>
+      <button id="queueNext" class="go" hidden="hidden">开始下一篇</button>
+      <button id="queueClear">清空队列</button>
+    </div>
+    <div id="queueNotice" hidden="hidden"></div>
+    <div id="queueList"></div>
+  </div>
+</section>
+<section id="historyBox" aria-label="任务历史" hidden="hidden">
+  <div id="historyHead">
+    <strong>本地任务历史</strong>
+    <button id="historyClear" class="danger">清除历史</button>
+    <button id="historyClose">收起</button>
+  </div>
+  <div id="historyNote">仅记录非敏感元数据（模型、耗时、状态、失败原因与服务端返回的 token 用量），不含密钥、正文或页图；可在阅读设置中关闭或调整保留条数（默认 30 条 / 30 天）。</div>
+  <div id="historyList"></div>
 </section>
 <div id="status" role="status">准备中…</div>
 <main id="main">
@@ -123,7 +168,7 @@ label{font-weight:600}
       <button id="key">设置密钥</button>
       <p><small>使用官方 API，订阅不自动抵扣。模型需支持图像及 JSON。DeepSeek 可沿用原模板凭据，另设密钥仅供本插件使用。OpenAI 和 Gemini 为实验接入。温度和思考模式仅用于 DeepSeek。</small></p>
       <label for="config">共用设置与提示词</label>
-      <p><small>阅读范围可选“全文图文”或“仅摘要”；论文结构可选“自动”、“理论”、“数值计算”、“机器学习”、“实验实证”、“综述”或“跨学科”；嵌入关键原图及其他开关填“开启”或“关闭”。请保留方括号分区，切勿填写密钥。复制此处文字可迁移规则。</small></p>
+      <p><small>阅读范围可选“全文图文”或“仅摘要”；论文结构可选“自动”、“理论”、“数值计算”、“机器学习”、“实验实证”、“综述”或“跨学科”；嵌入关键原图、本地缓存、任务历史及其他开关填“开启”或“关闭”；历史保留条数默认 30（1–200，保留 30 天）。请保留方括号分区，切勿填写密钥。复制此处文字可迁移规则。</small></p>
       <textarea spellcheck="false" id="config"></textarea>
     </div>
   </section>

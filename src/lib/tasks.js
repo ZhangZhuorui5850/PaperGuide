@@ -1751,13 +1751,14 @@
         timedOut = Boolean(errorOrOpts.timedOut || errorOrOpts.code === 'TASK_TIMEOUT');
       } else if (errorOrOpts && typeof errorOrOpts === 'object') {
         const errField = errorOrOpts.error;
-        if (errField instanceof Error) {
+        if (errField instanceof Error || (errField && typeof errField === 'object' && str(errField.message))) {
           message = str(errField.message) ? errField.message.trim() : '操作失败';
           timedOut = Boolean(errField.timedOut || errField.code === 'TASK_TIMEOUT');
         } else if (str(errField)) {
           message = errField.trim();
         } else if (str(errorOrOpts.message)) {
           message = errorOrOpts.message.trim();
+          timedOut = Boolean(errorOrOpts.timedOut || errorOrOpts.code === 'TASK_TIMEOUT');
         }
         if (errorOrOpts.timedOut !== undefined) timedOut = Boolean(errorOrOpts.timedOut);
         if (str(errorOrOpts.notice)) notice = errorOrOpts.notice.trim();
