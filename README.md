@@ -27,4 +27,13 @@ make build
 
 用 `make clean` 只清理开发包，保留正式版本和私人备份。构建生成 dist/PaperGuide-版本号-dev.xpi，不安装、不请求模型、不写日常库。源码以 src/ 为准。v0.1.0 和 v0.1.1 是迁移时补录的发布源码快照，开发工具与文档在 main 上。
 
-**仅本机保留** archive/ 里的私人历史备份包和旧模板设置，以及 dist/ 安装包和 .local/ 测试数据。这些内容不随 Git 克隆。不要把整个目录打包公开。公开分发前需核对 PaperNote 衍生模板授权、署名及隐私信息。当前没有配置远端或自动更新。
+**仅本机保留** archive/ 里的私人历史备份包和旧模板设置，以及 dist/ 安装包和 .local/ 测试数据。这些内容不随 Git 克隆。不要把整个目录打包公开。公开分发前需核对 PaperNote 衍生模板授权、署名及隐私信息。目前未启用插件自动更新。
+
+
+## 持续开发
+
+[GitHub 私有仓库](https://github.com/ZhangZhuorui5850/PaperGuide) · [持续集成](https://github.com/ZhangZhuorui5850/PaperGuide/actions) · [问题跟踪](https://github.com/ZhangZhuorui5850/PaperGuide/issues)
+
+以 main 为基线，按路线图拆分小任务。建议在独立分支提交，通过拉取请求合并。推送 main 或向 main 提交拉取请求时，GitHub Actions 执行离线测试和 XPI 内容校验。流程不需要模型密钥，不会自动发布或安装插件。真实 Zotero 界面与模型质量仍需单独验证。
+
+新版本同步更新 manifest、CHANGELOG 和测试记录。只在验证发布源码后打版本标签。提交问题时请勿附上私人论文、完整配置、密钥或未经脱敏的缓存。
