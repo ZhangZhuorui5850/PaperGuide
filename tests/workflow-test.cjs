@@ -2361,6 +2361,329 @@ async function runScenario14() {
   console.log('  PASS: Scenario 14');
 }
 
+// =========================================================================
+// Scenario 15: PG-002 End-to-End Standard Math Nodes, Safety & Offline Relayout
+// =========================================================================
+async function runScenario15() {
+  console.log('Scenario 15: PG-002 standard math nodes ($/\\(/$$/\\[), safety, offline relayout & schema v9 save');
+  const h = createHarness();
+  const pages = [
+    'Introduction\nBurgers equation u_t + u u_x = 0\n(1)',
+    'Method\nLoss function MSE = MSE_u + MSE_f\n(2)',
+  ];
+  const { item, pdf } = h.addPaper({
+    key: 'ITEM1501',
+    pdfKey: 'PDF15001',
+    title: 'PG-002 Math Rendering Benchmark',
+    abstractNote: 'We solve u_t + u u_x = 0 with cost under $100.',
+    pages,
+  });
+
+  const cfg = h.ctx.config(h.ctx.defaults, false);
+  let calls = 0;
+  const transport = async (_cfg, _key, _sys, _content, usage) => {
+    calls++;
+    usage.push(1500);
+    return {
+      paperType: 'numerical',
+      title: '标准数学公式渲染验证论文',
+      abstract: '我们在预算 $100 内求解 $u_t + u u_x = 0$，函数关系为 \\(f(x) = ax + b\\)。',
+      focus: '检验简单行内公式 $L^2$ 与多行块级公式在预览和 Zotero 笔记中的标准渲染，同时保护 my_var_name。',
+      mechanism: '核心控制方程如下：\n$$\n\\frac{\\partial u}{\\partial t} + u \\frac{\\partial u}{\\partial x} = 0\n$$\n此外离散损失满足 \\[\\mathcal{L}(\\theta) = MSE_u + MSE_f\\]，异常公式 $\\frac{1}{\\text{broken}$ 安全降级。',
+      features: ['支持 $x_1 + x_2 = y$ 行内公式与 <script>alert(1)</script> 转义防护'],
+      terms: [{ term: '偏微分方程（PDE）', meaning: '满足 \\(u(t, x)\\) 演化律，变量名 my_var_name 不被误改。' }],
+      route: [{ page: 1, label: '第 1 节', anchor: 'Introduction', why: '核对式 (1)' }],
+      visuals: [
+        {
+          kind: 'equation',
+          page: 1,
+          label: '式 (1)',
+          anchor: '(1)',
+          why: 'Burgers 方程 $u_t + u u_x = 0$',
+          reading: '变量 $u(t, x)$ 在 \\(t \\ge 0\\) 上演化，成本约 $50–$100。',
+          numbers: '误差 $10^{-3}$',
+          supports: '验证简单行内公式与复杂公式均输出原生节点',
+        },
+      ],
+      questions: ['若修改 $\\lambda_1$ 会如何影响解？'],
+      limits: '边界条件 $u(t, -1) = 0$ 需精确给定。',
+    };
+  };
+
+  const rec = await h.ctx.analyze(null, item, pdf, cfg, false, null, transport);
+  assert.equal(calls, 1);
+
+  const html = await h.ctx.render(item, pdf, false, rec, cfg.settings);
+  assert.ok(html.includes('<span class="math">$u_t + u u_x = 0$</span>'), 'Simple inline equation must emit native <span class="math">');
+  assert.ok(html.includes('<span class="math">$f(x) = ax + b$</span>'), '\\(...\\) must emit native <span class="math">');
+  assert.ok(html.includes('<span class="math">$L^2$</span>'), 'Simple superscript math must emit native <span class="math">');
+  assert.ok(html.includes('<pre class="math">$$'), 'Block $$...$$ / \\[...\\] must emit native <pre class="math">');
+  assert.ok(html.includes('\\mathcal{L}(\\theta) = MSE_u + MSE_f'), '\\[...\\] block math content must be preserved');
+  assert.equal(/<p[^>]*>\s*<pre class="math">/i.test(html), false, 'Must not nest <pre class="math"> directly inside <p>');
+  assert.ok(html.includes('$100'), 'Currency $100 must remain plain text');
+  assert.equal(html.includes('<span class="math">$100'), false, 'Currency must never become math node');
+  assert.ok(html.includes('my_var_name'), 'Snake_case identifier must stay intact');
+  assert.equal(html.includes('<script>'), false, 'XSS payload must be escaped');
+  assert.equal(html.includes('<span class="math">$\\frac{1}{\\text{broken}$</span>'), false, 'Malformed LaTeX must fall back instead of emitting invalid math node');
+
+  // Offline relayout uses 0 network calls and preserves native math rendering
+  const relayoutRec = await h.ctx.offlineRelayout(null, item, pdf, cfg, null);
+  assert.equal(calls, 1, 'Offline relayout must make 0 network calls');
+  const relayoutHtml = await h.ctx.render(item, pdf, false, relayoutRec, cfg.settings);
+  assert.ok(relayoutHtml.includes('<span class="math">$u_t + u u_x = 0$</span>'));
+
+  // save() preserves Zotero 10 schema v9 and native math nodes verbatim
+  const note = await h.ctx.save(item, pdf, relayoutHtml);
+  assert.equal(h.savedNotes.length, 1);
+  const savedHtml = note.getNote();
+  assert.ok(savedHtml.includes('data-schema-version="9"'));
+  assert.ok(savedHtml.includes('<span class="math">$u_t + u u_x = 0$</span>'));
+  assert.ok(savedHtml.includes('<pre class="math">$$'));
+
+  console.log('  PASS: Scenario 15');
+}
+
+// =========================================================================
+// Scenario 16: PG-001 P1 Serial Queue, Background Notification & No-Cache Guard
+// =========================================================================
+async function runScenario16() {
+  console.log('Scenario 16: PG-001 P1 serial queue, background notifications & unsaved no-cache guard');
+  const h = createHarness();
+  const paperA = h.addPaper({
+    key: 'ITEM1601',
+    pdfKey: 'PDF16001',
+    title: 'Queue Paper A',
+    abstractNote: 'Abstract A',
+    pages: ['Page 1 A\nSection 1 A'],
+  });
+  const paperB = h.addPaper({
+    key: 'ITEM1602',
+    pdfKey: 'PDF16002',
+    title: 'Queue Paper B',
+    abstractNote: 'Abstract B',
+    pages: ['Page 1 B\nSection 1 B'],
+  });
+  const paperC = h.addPaper({
+    key: 'ITEM1603',
+    pdfKey: 'PDF16003',
+    title: 'Queue Paper C',
+    abstractNote: 'Abstract C',
+    pages: ['Page 1 C\nSection 1 C'],
+  });
+
+  const mgr = h.ctx.resetTaskManager();
+  const notifications = [];
+  h.ctx.setNotificationHook(n => notifications.push(n));
+
+  // Part A: cache=OFF background task completes while queue has items -> MUST NOT auto-overwrite unsaved no-cache result
+  const cfgNoCache = h.ctx.config(h.ctx.defaults.replace('本地缓存=开启', '本地缓存=关闭'), false);
+  const startedA = makeDeferred();
+  const gateA = makeDeferred();
+  let callsA = 0;
+
+  const runA = h.ctx.runBackgroundTask({
+    item: paperA.item,
+    pdf: paperA.pdf,
+    cfg: cfgNoCache,
+    action: 'paper',
+    transport: async (_cfg, _key, _sys, _content, usage) => {
+      callsA++;
+      usage.push(900);
+      startedA.resolve();
+      return await gateA.promise;
+    },
+  });
+
+  await startedA.promise;
+  mgr.markBackground(runA.taskId);
+
+  // Enqueue Paper B and Paper C while Paper A is active
+  const qB = h.ctx.enqueuePaperTask({ item: paperB.item, pdf: paperB.pdf, action: 'paper', manager: mgr });
+  assert.equal(qB.added, true);
+  assert.equal(qB.duplicate, false);
+
+  const qBDup = h.ctx.enqueuePaperTask({ item: paperB.item, pdf: paperB.pdf, action: 'paper', manager: mgr });
+  assert.equal(qBDup.added, false);
+  assert.equal(qBDup.duplicate, true);
+  assert.equal(qBDup.reason, 'queued');
+
+  const qADup = h.ctx.enqueuePaperTask({ item: paperA.item, pdf: paperA.pdf, action: 'paper', manager: mgr });
+  assert.equal(qADup.added, false);
+  assert.equal(qADup.duplicate, true);
+  assert.equal(qADup.reason, 'active');
+
+  const qC = h.ctx.enqueuePaperTask({ item: paperC.item, pdf: paperC.pdf, action: 'relayout', manager: mgr });
+  assert.equal(qC.added, true);
+  assert.equal(mgr.getQueueLength(), 2);
+
+  // Menu & summary labels reflect queue count without % or ETA
+  const menuDuringQueue = h.ctx.formatTaskMenuLabel(mgr.getTask(), Date.now(), mgr.getQueueLength());
+  assert.ok(menuDuringQueue.includes('另有 2 篇排队'), 'Menu label must show queue count');
+  assertNoPercentOrEta(menuDuringQueue, 'queue menu label');
+
+  // Remove Paper C from queue
+  assert.equal(mgr.removeQueuedTask(qC.item.queueId), true);
+  assert.equal(mgr.getQueueLength(), 1);
+
+  // Finish Paper A in background (cache=OFF)
+  gateA.resolve({
+    paperType: 'general',
+    title: '队列论文 A 中文导读',
+    abstract: 'A 摘要译文',
+    focus: 'A 定位说明，用于验证无缓存后台完成保护。',
+    route: [{ page: 1, label: 'Section 1', anchor: 'Section 1 A', why: '查看 A' }],
+    questions: ['A 的问题？'],
+  });
+  await runA.promise;
+  await h.ctx.flushHistoryQueue();
+
+  assert.equal(callsA, 1);
+  assert.equal(h.savedNotes.length, 0, 'Background completion must never auto-save notes');
+  assert.equal(mgr.getTask().status, 'completed');
+  assert.ok(mgr.getTask().result, 'No-cache background result must remain in session memory');
+  assert.equal(h.ctx.isBlockedByUnsavedNoCache(mgr.getTask()), true);
+
+  // Notification hook fired with completed payload & no-auto-save notice
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].payload.status, 'completed');
+  assert.ok(notifications[0].description.includes('未自动保存'), 'Notification must remind user note was not auto-saved');
+
+  // advanceQueueIfReady without force MUST refuse to overwrite unsaved no-cache result
+  const blocked = h.ctx.advanceQueueIfReady({ manager: mgr, runner: () => { throw Error('Should not advance'); } });
+  assert.equal(blocked.advanced, false);
+  assert.equal(blocked.reason, 'unsaved_no_cache');
+  assert.equal(mgr.getQueueLength(), 1, 'Paper B must remain queued');
+
+  // Once user saves Paper A (markSaved), queue can advance cleanly to Paper B
+  mgr.markSaved(runA.taskId, 999);
+  let popped = null;
+  const adv = h.ctx.advanceQueueIfReady({
+    manager: mgr,
+    runner: (queued, target) => {
+      popped = { queued, target };
+    },
+  });
+  assert.equal(adv.advanced, true);
+  assert.equal(popped.queued.itemKey, paperB.item.key);
+  assert.equal(popped.target.item.id, paperB.item.id);
+  assert.equal(mgr.getQueueLength(), 0);
+  assert.equal(h.savedNotes.length, 0);
+
+  h.ctx.setNotificationHook(null);
+  console.log('  PASS: Scenario 16');
+}
+
+// =========================================================================
+// Scenario 17: PG-001 P1 Clearable Local History (Privacy, Toggle & Clearing)
+// =========================================================================
+async function runScenario17() {
+  console.log('Scenario 17: PG-001 P1 local history privacy allowlist, savedNoteId update, toggle OFF & clear');
+  const h = createHarness();
+  const paper = h.addPaper({
+    key: 'ITEM1701',
+    pdfKey: 'PDF17001',
+    title: 'History Privacy Paper',
+    abstractNote: 'Sensitive abstract content MUST NOT leak to history.json',
+    pages: ['TOP_SECRET_PAGE_BODY_TEXT_987654\nSection 1'],
+  });
+  const mgr = h.ctx.resetTaskManager();
+  const historyPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'history.json');
+
+  // 1. Completed run records non-sensitive metadata + actual token usage
+  const cfgOn = h.ctx.config(h.ctx.defaults, false);
+  const runOk = h.ctx.runBackgroundTask({
+    item: paper.item,
+    pdf: paper.pdf,
+    cfg: cfgOn,
+    action: 'paper',
+    transport: async (_cfg, _key, _sys, _content, usage) => {
+      usage.push(2345);
+      return {
+        paperType: 'general',
+        title: '历史记录验证论文',
+        abstract: '译文摘要',
+        focus: '定位',
+        route: [{ page: 1, label: 'Section 1', anchor: 'Section 1', why: '查看' }],
+        questions: ['问题？'],
+      };
+    },
+  });
+  await runOk.promise;
+  await h.ctx.flushHistoryQueue();
+
+  // 2. Failed run with secret-like error text must redact key/Bearer before writing history.json
+  const runFail = h.ctx.runBackgroundTask({
+    item: paper.item,
+    pdf: paper.pdf,
+    cfg: cfgOn,
+    action: 'fresh',
+    fresh: true,
+    transport: async () => {
+      throw Error('Auth failed for sk-supersecretkey123456789 and Bearer tok_abcdefgh12345');
+    },
+  });
+  await runFail.promise;
+  await h.ctx.flushHistoryQueue();
+
+  assert.equal(await h.IOUtils.exists(historyPath), true, 'history.json must exist when enabled');
+  const rawHistoryText = await h.IOUtils.readUTF8(historyPath);
+  assert.equal(rawHistoryText.includes('sk-supersecretkey123456789'), false, 'API key must be redacted in history.json');
+  assert.equal(rawHistoryText.includes('tok_abcdefgh12345'), false, 'Bearer token must be redacted in history.json');
+  assert.equal(rawHistoryText.includes('TOP_SECRET_PAGE_BODY_TEXT_987654'), false, 'PDF body text must NEVER appear in history.json');
+  assert.equal(rawHistoryText.includes('data:image/jpeg'), false, 'Page images must NEVER appear in history.json');
+  assert.equal(rawHistoryText.includes('Sensitive abstract content'), false, 'Paper abstract must NEVER appear in history.json');
+
+  const entries = await h.ctx.readTaskHistory();
+  assert.equal(entries.length, 2);
+  const okEntry = entries.find(e => e.id === runOk.taskId);
+  const failEntry = entries.find(e => e.id === runFail.taskId);
+  assert.ok(okEntry && okEntry.status === 'completed');
+  assert.equal(okEntry.usage.totalTokens, 2345, 'Actual token usage must be preserved');
+  assert.equal(okEntry.model, cfgOn.model);
+  assert.ok(failEntry && failEntry.status === 'failed');
+  assert.ok(failEntry.error.includes('[REDACTED]'), 'Secret in error reason must be redacted');
+
+  // 3. Updating savedNoteId reflects in history.json
+  await h.ctx.updateTaskHistorySaved(runOk.taskId, 777);
+  await h.ctx.flushHistoryQueue();
+  const afterSave = await h.ctx.readTaskHistory();
+  assert.equal(afterSave.find(e => e.id === runOk.taskId).savedNoteId, 777);
+
+  // 4. Setting 任务历史=关闭 prevents writing new entries
+  const cfgOff = h.ctx.config(h.ctx.defaults.replace('任务历史=开启', '任务历史=关闭'), false);
+  const runOff = h.ctx.runBackgroundTask({
+    item: paper.item,
+    pdf: paper.pdf,
+    cfg: cfgOff,
+    action: 'fresh',
+    fresh: true,
+    transport: async (_cfg, _key, _sys, _content, usage) => {
+      usage.push(111);
+      return {
+        paperType: 'general',
+        title: '关闭历史不应记录',
+        abstract: '译文',
+        focus: '定位',
+        route: [{ page: 1, label: 'Section 1', anchor: 'Section 1', why: '查看' }],
+        questions: ['问题？'],
+      };
+    },
+  });
+  await runOff.promise;
+  await h.ctx.flushHistoryQueue();
+  const afterOff = await h.ctx.readTaskHistory();
+  assert.equal(afterOff.length, 2, 'No history entry may be recorded when 任务历史=关闭');
+  assert.equal(afterOff.some(e => e.id === runOff.taskId), false);
+
+  // 5. clearTaskHistory() deletes history.json completely
+  await h.ctx.clearTaskHistory();
+  await h.ctx.flushHistoryQueue();
+  assert.equal(await h.IOUtils.exists(historyPath), false, 'history.json must be removed on clear');
+  assert.equal((await h.ctx.readTaskHistory()).length, 0);
+
+  console.log('  PASS: Scenario 17');
+}
+
 (async () => {
   await runScenario1And2();
   await runScenario3();
@@ -2375,7 +2698,10 @@ async function runScenario14() {
   await runScenario12();
   await runScenario13();
   await runScenario14();
-  console.log('workflow-test: ALL 14 scenarios passed!');
+  await runScenario15();
+  await runScenario16();
+  await runScenario17();
+  console.log('workflow-test: ALL 17 scenarios passed!');
 })().catch(err => {
   console.error('workflow-test FAILED:', err);
   process.exitCode = 1;
