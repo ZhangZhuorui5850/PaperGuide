@@ -30,6 +30,28 @@ hr{border:0;border-bottom:1px solid #dce5e3}
 #preview span.math{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;background:#f4f7f8;padding:0 3px;border-radius:3px}
 #status{padding:9px 22px;background:#e0eeeb;white-space:pre-line;overflow-wrap:anywhere;max-height:118px;overflow:auto}
 #status.error{color:#8e3b24;background:#fff0e0}
+#taskBar{padding:11px 22px;background:#f7fbfa;border-bottom:1px solid #d5e2df;display:flex;flex-direction:column;gap:6px}
+#taskBar.state-active{background:#edf7f5;border-bottom-color:#b8d7d1}
+#taskBar.state-completed{background:#eef8f2;border-bottom-color:#b7dbc5}
+#taskBar.state-warn{background:#fff8eb;border-bottom-color:#e8cfa0}
+#taskBar.state-error{background:#fff2ec;border-bottom-color:#e9bfb2}
+#taskHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#taskBadge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:#dbe7e4;color:#2c4d4a;white-space:nowrap}
+#taskBadge.badge-active{background:#12645d;color:white}
+#taskBadge.badge-completed{background:#1b7045;color:white}
+#taskBadge.badge-warn{background:#b4690e;color:white}
+#taskBadge.badge-error{background:#a63621;color:white}
+#taskTitle{font-weight:600;color:#143638;overflow-wrap:anywhere}
+#taskMeta{font-size:12px;color:#4a6663}
+#taskElapsed{margin-left:auto;font-size:12px;color:#3d5c59;font-variant-numeric:tabular-nums;white-space:nowrap}
+#taskPhase{font-size:13px;color:#183e41;font-variant-numeric:tabular-nums}
+#taskDetail{font-size:12px;color:#4a625f;white-space:pre-line;overflow-wrap:anywhere}
+#taskBar.state-error #taskDetail{color:#8e3b24}
+#taskBar.state-warn #taskDetail{color:#6d470d}
+#taskBtns{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+#taskBtns button{padding:4px 10px;font-size:13px}
+button.danger{color:#9c2f1b;border-color:#dfa89c;background:#fff8f6}
+button.danger:hover{background:#fde9e4}
 footer{border-top:1px solid #dbe4e2;border-bottom:0}
 small{font-size:12px;color:#516865}
 #who{margin-right:auto}
@@ -55,6 +77,23 @@ label{font-weight:600}
   <button id="back">笔记预览</button>
   <button id="settings">阅读设置</button>
 </header>
+<section id="taskBar" aria-label="任务状态" hidden="hidden">
+  <div id="taskHead">
+    <span id="taskBadge">空闲</span>
+    <span id="taskTitle">当前无进行中的任务</span>
+    <span id="taskMeta"></span>
+    <span id="taskElapsed"></span>
+  </div>
+  <div id="taskPhase" hidden="hidden"></div>
+  <div id="taskDetail" hidden="hidden"></div>
+  <div id="taskBtns" hidden="hidden">
+    <button id="taskBg" hidden="hidden">后台继续</button>
+    <button id="taskCancel" class="danger" hidden="hidden">取消任务</button>
+    <button id="taskPreview" class="go" hidden="hidden">查看结果预览</button>
+    <button id="taskRetry" class="go" hidden="hidden">重试（先看范围）</button>
+    <button id="taskDismiss" hidden="hidden">清除状态</button>
+  </div>
+</section>
 <div id="status" role="status">准备中…</div>
 <main id="main">
   <section id="notes">

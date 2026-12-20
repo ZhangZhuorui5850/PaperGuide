@@ -22,6 +22,7 @@ names = (
     "lib/prompts.js",
     "lib/parse.js",
     "lib/render.js",
+    "lib/tasks.js",
 )
 missing = [name for name in names if not (src / name).is_file()]
 if missing:

@@ -1,19 +1,20 @@
 # 开发与验证
 
-当前是原生 JavaScript + XHTML 的 Zotero 10 插件，无第三方运行依赖，发布包按白名单包含 8 个文件（`bootstrap.js`、`window.xhtml`、`manifest.json` 及 `lib/` 下 5 个纯模块）。没有单独服务器，无需运行旧 Swift 工具或安装其他 AI 插件。早期设计稿包含未采用的技术选型。
+当前是原生 JavaScript + XHTML 的 Zotero 10 插件，无第三方运行依赖，发布包按白名单包含 9 个文件（`bootstrap.js`、`window.xhtml`、`manifest.json` 及 `lib/` 下 6 个纯模块）。没有单独服务器，无需运行旧 Swift 工具或安装其他 AI 插件。早期设计稿包含未采用的技术选型。
 
 ## 代码导航
 
 | 文件或符号 | 职责 |
 |---|---|
-| src/manifest.json | ID、版本（0.2.0）与 Zotero 10 兼容范围。更新地址为占位符 |
-| src/window.xhtml | 预览窗口、设置表单、v2 提示词迁移提示条、离线重排与分模块刷新控件 |
+| src/manifest.json | ID、版本（0.2.1）与 Zotero 10 兼容范围。更新地址为占位符 |
+| src/window.xhtml | 预览窗口、任务中心栏（`#taskBar`）、设置表单、v2 提示词迁移提示条、离线重排与分模块刷新控件 |
 | src/lib/anchors.js | 组合/跨页/附录公式编号解析、正文引用与图表前缀防碰撞、多目标取证、离线重验（`PG_Anchors`） |
 | src/lib/math.js | HTML 转义防 XSS、安全上下标、Zotero 10 原生数学节点（`<span class="math">` / `<pre class="math">`）与降级、中英文空格（`PG_Math`） |
 | src/lib/prompts.js | v2 默认提示词、配置校验、向下兼容 v1 设置、无损提示词迁移、分模块刷新提示词（`PG_Prompts`） |
 | src/lib/parse.js | 宽松 JSON 归一化、动态结构与 `bbox` 校验、路线/图表去重、分模块合并、v2 缓存升级（`PG_Parse`） |
 | src/lib/render.js | 笔记排版（定位前置、局限后置、技术信息置底、多目标页码链接、动态结构、可选裁片、紧凑手写区）与 schema v9 包装（`PG_Render`） |
-| src/bootstrap.js | 模块加载、菜单、PDF 解析与无标注原图裁切（`annotationMode: 0`）、`analyze` / `analyzePartial` / `offlineRelayout`、缓存索引、原生嵌入式图片保存 |
+| src/lib/tasks.js | 单任务状态机、取消与迟到响应隔离、无 `%`/ETA 诚实进度格式化、无敏感字段快照序列化与异常中断恢复（`PG_Tasks`） |
+| src/bootstrap.js | 模块加载、动态任务菜单、关窗三选一与退出分离、原生 `cancellerReceiver` 中止、PDF 解析与无标注原图裁切（`annotationMode: 0`）、后台运行器、`analyze` / `analyzePartial` / `offlineRelayout`、缓存索引、原生嵌入式图片保存 |
 
 ## 数据流与约束
 
@@ -23,15 +24,15 @@
 4. 确认后单批直接生成，多批先逐页提取证据，再汇总证据文本。仅摘要模式不生成全文定位。禁止将个人笔记和独立批注加入模型输入；原图裁片使用 `annotationMode: 0` 排除私人标注。
 5. 结构约定含 `paperType`、`title`、`abstract`、`focus`、`mechanism`、`structure`、`features`、`terms`、`route`、`visuals`、`papers`、`questions`、`limits`。模型文本永不作为可信 HTML 渲染。
 6. `anchors.js` 始终保留原始短引 `anchor`，以本地原文匹配重建单页/多页 `targets`。旧 v1 缓存若缺原始短引，离线重排明确提示缺失，绝不凭空补链。
-7. 结果为摘要命名的 `.json`（含 `pageTexts` 供离线重验，不含裁片 base64），索引为 `index.json`，批次证据为 `.part`，解析失败恢复为 `.pending`，临时图像在 `job-` 目录，结束时清理。均留在用户配置目录，避免提交或复制到问题报告。
+7. 结果为摘要命名的 `.json`（含 `pageTexts` 供离线重验，不含裁片 base64），索引为 `index.json`，批次证据为 `.part`，解析失败恢复为 `.pending`，运行中非敏感任务元数据快照为 `active-task.json`（不含密钥/正文/页图/完整请求体，正常结束后删除），临时图像在 `job-` 目录，结束时清理并在下次启动自动清扫孤立残留。均留在用户配置目录，避免提交或复制到问题报告。
 8. 保存子笔记时自动包装 `<div data-schema-version="9">`；若含原图裁片，通过 Zotero 10 原生 `Zotero.Attachments.importEmbeddedImage` 转为 `data-attachment-key` 附件并自动随笔记清理。
 
 ## 离线回归
 
 在根目录执行 `make test`（需要 Node.js 18+）或 `make build`（追加 Python 3.9+ 打包与逐字节校验）：
 - 语法检查：覆盖 `src/bootstrap.js`、`src/lib/*.js` 与 `tests/trial.js`。
-- 单元测试：`verify.cjs`、`response-test.cjs`、`anchors-test.cjs`、`math-test.cjs`、`prompts-parse-test.cjs`、`render-test.cjs`、`workflow-test.cjs`（含缓存命中、离线重排、旧缓存诚实提示、分模块刷新失败回退、40 页分批续传、扫描件/换 PDF、无标注裁片与原生图片保存断言）。
-- 打包验证：`scripts/build.py` 解析 XHTML、按 8 文件白名单生成 `dist/PaperGuide-0.2.0-dev.xpi` 并逐项比对字节。不会安装或访问用户库。
+- 单元测试：`verify.cjs`、`response-test.cjs`、`anchors-test.cjs`、`math-test.cjs`、`prompts-parse-test.cjs`、`render-test.cjs`、`tasks-test.cjs`、`workflow-test.cjs`（14 大场景，覆盖缓存命中、离线重排、旧缓存诚实提示、分模块刷新失败回退、40 页分批续传、扫描件/换 PDF、无标注裁片与原生图片保存、延迟响应与后台关窗续跑、关闭缓存会话找回、原生 `cancellerReceiver` 取消与迟到响应隔离、360s 超时/HTTP 失败释放、异常退出重启中断恢复与零 `%`/ETA 断言）。
+- 打包验证：`scripts/build.py` 解析 XHTML、按 9 文件白名单生成 `dist/PaperGuide-0.2.1-dev.xpi` 并逐项比对字节。不会安装或访问用户库。
 
 ## 隔离 Zotero 测试
 

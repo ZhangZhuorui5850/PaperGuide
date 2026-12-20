@@ -1,9 +1,19 @@
 var registration, menus = [], panel = null, closed = false;
 const id = 'paperguide@local.zotero';
-const LIB_FILES = ['lib/anchors.js', 'lib/math.js', 'lib/prompts.js', 'lib/parse.js', 'lib/render.js'];
+const LIB_FILES = ['lib/anchors.js', 'lib/math.js', 'lib/prompts.js', 'lib/parse.js', 'lib/render.js', 'lib/tasks.js'];
 const MAX_CLIPS = 4;
+const ACTIVE_TASK_FILE = 'active-task.json';
+const REQUEST_TIMEOUT_MS = 360000;
+const QUIT_TOPICS = ['quit-application-requested', 'quit-application-granted', 'quit-application'];
 
 var defaults, providers, safe, shape, hands, CACHE_VERSION, PROMPT_VERSION;
+var taskManager = null;
+var appQuitting = false;
+var quitObserverRegistered = false;
+var snapshotWriteChain = Promise.resolve();
+var currentTaskRun = null;
+var activeRunPromise = null;
+const inFlightCancellers = new Set();
 
 function bindGlobals() {
   if (globalThis.PG_Prompts) {
@@ -19,6 +29,9 @@ function bindGlobals() {
   if (globalThis.PG_Render) {
     hands = globalThis.PG_Render.hands;
   }
+  if (globalThis.PG_Tasks && !taskManager) {
+    taskManager = globalThis.PG_Tasks.createTaskManager({ defaultTimeoutMs: REQUEST_TIMEOUT_MS });
+  }
 }
 
 function loadModules(rootURI) {
@@ -26,7 +39,7 @@ function loadModules(rootURI) {
     for (const f of LIB_FILES) {
       Services.scriptloader.loadSubScript(rootURI + f, globalThis);
     }
-  } else if (typeof require === 'function' && !globalThis.PG_Prompts) {
+  } else if (typeof require === 'function' && (!globalThis.PG_Prompts || !globalThis.PG_Tasks)) {
     for (const f of LIB_FILES) {
       try { require('./' + f); } catch {}
     }
@@ -40,7 +53,25 @@ const M = () => ({
   prompts: globalThis.PG_Prompts,
   parse: globalThis.PG_Parse,
   render: globalThis.PG_Render,
+  tasks: globalThis.PG_Tasks,
 });
+
+function getTaskManager() {
+  if (!taskManager && globalThis.PG_Tasks) {
+    taskManager = globalThis.PG_Tasks.createTaskManager({ defaultTimeoutMs: REQUEST_TIMEOUT_MS });
+  }
+  return taskManager;
+}
+
+function resetTaskManager(opts) {
+  currentTaskRun = null;
+  activeRunPromise = null;
+  inFlightCancellers.clear();
+  taskManager = globalThis.PG_Tasks
+    ? globalThis.PG_Tasks.createTaskManager({ defaultTimeoutMs: REQUEST_TIMEOUT_MS, ...(opts || {}) })
+    : null;
+  return taskManager;
+}
 
 bindGlobals();
 
@@ -64,12 +95,118 @@ async function render(topItem, pdf, review, record, settings) {
   );
 }
 
+function makeCancelledError(reason) {
+  const err = Error(reason || '任务已取消');
+  err.code = 'TASK_CANCELLED';
+  err.cancelled = true;
+  return err;
+}
+
+function makeTimeoutError(message) {
+  const err = Error(
+    message ||
+    M().tasks?.TIMEOUT_BILLING_NOTICE ||
+    '等待服务端响应超时，远端状态未知，可能已计费，未自动重试。'
+  );
+  err.code = 'TASK_TIMEOUT';
+  err.timedOut = true;
+  return err;
+}
+
+function makeQuittingError() {
+  const err = Error('Zotero 正在退出');
+  err.code = 'APP_QUITTING';
+  err.quitting = true;
+  return err;
+}
+
+function isCancelledError(e) {
+  return Boolean(e && (e.code === 'TASK_CANCELLED' || e.cancelled === true));
+}
+
+function isTimeoutError(e) {
+  return Boolean(e && (e.code === 'TASK_TIMEOUT' || e.timedOut === true));
+}
+
+function isQuittingError(e) {
+  return Boolean(e && (e.code === 'APP_QUITTING' || e.quitting === true));
+}
+
+function abortInFlightForQuit() {
+  for (const fn of [...inFlightCancellers]) {
+    try { fn(); } catch {}
+  }
+  inFlightCancellers.clear();
+}
+
+function getParentMenuLabel(task) {
+  const T = M().tasks;
+  if (!task || !T) return 'PaperGuide';
+  if (T.isActive(task)) return 'PaperGuide（进行中）';
+  if (task.status === T.STATES.COMPLETED && !task.savedNoteId) return 'PaperGuide（已完成）';
+  if (task.status === T.STATES.INTERRUPTED) return 'PaperGuide（上次中断）';
+  return 'PaperGuide';
+}
+
+function formatTaskMenuLabel(task, now) {
+  const T = M().tasks;
+  if (!T) return '任务状态：空闲';
+  return T.formatMenuLabel(task, now);
+}
+
+const quitObserver = {
+  observe(subject, topic) {
+    const mgr = getTaskManager();
+    if (topic === 'quit-application-requested') {
+      try {
+        const cancelQuit = subject?.QueryInterface?.(Components.interfaces.nsISupportsPRBool);
+        if (cancelQuit?.data) return;
+      } catch {}
+      if (!mgr || !mgr.isActive()) return;
+      const t = mgr.getTask();
+      const title = t?.itemTitle ? '《' + t.itemTitle + '》' : '当前文献';
+      const win = (panel && !panel.closed) ? panel : Zotero.getMainWindow();
+      const msg =
+        'PaperGuide 正在处理' + title + '，退出 Zotero 将中断当前任务。\n\n' +
+        '已发送的请求仍可能产生计费；下次启动 Zotero 时将识别中断状态并提示可复用的本地批次，不会自动重发付费请求。\n\n' +
+        '确认退出 Zotero？';
+      const allowQuit = Services.prompt.confirm(win, 'PaperGuide · 确认退出 Zotero', msg);
+      if (!allowQuit) {
+        try {
+          subject.QueryInterface(Components.interfaces.nsISupportsPRBool).data = true;
+        } catch {}
+      }
+      return;
+    }
+    if (topic === 'quit-application-granted' || topic === 'quit-application') {
+      appQuitting = true;
+      abortInFlightForQuit();
+      if (panel && !panel.closed) {
+        panel.__pgForceClosing = true;
+      }
+    }
+  },
+};
+
 function install() {}
 function uninstall() {}
 
 async function startup({ rootURI }) {
+  closed = false;
+  appQuitting = false;
   loadModules(rootURI);
   await Zotero.initializationPromise;
+  await recoverInterruptedTask().catch(() => null);
+
+  if (typeof Services !== 'undefined' && Services.obs && !quitObserverRegistered) {
+    for (const topic of QUIT_TOPICS) {
+      try {
+        Services.obs.addObserver(quitObserver, topic);
+      } catch {}
+    }
+    quitObserverRegistered = true;
+  }
+
   const registrar = Components.classes['@mozilla.org/addons/addon-manager-startup;1']
     .getService(Components.interfaces.amIAddonManagerStartup);
   registration = registrar.registerChrome(
@@ -78,8 +215,22 @@ async function startup({ rootURI }) {
   );
   const entry = (label, action) => ({
     menuType: 'menuitem',
-    onShowing: (e, c) => c.menuElem.setAttribute('label', label),
+    onShowing: (e, c) => {
+      c.menuElem.setAttribute('label', label);
+      c.setVisible?.(true);
+      c.setEnabled?.(true);
+    },
     onCommand: () => launch(action),
+  });
+  const taskStatusEntry = () => ({
+    menuType: 'menuitem',
+    onShowing: (e, c) => {
+      const t = getTaskManager()?.getTask() || null;
+      c.menuElem.setAttribute('label', formatTaskMenuLabel(t, Date.now()));
+      c.setVisible?.(true);
+      c.setEnabled?.(true);
+    },
+    onCommand: () => openTaskCenter(),
   });
   for (const target of ['main/library/item', 'main/menubar/tools']) {
     const key = Zotero.MenuManager.registerMenu({
@@ -88,8 +239,13 @@ async function startup({ rootURI }) {
       target,
       menus: [{
         menuType: 'submenu',
-        onShowing: (e, c) => c.menuElem.setAttribute('label', 'PaperGuide'),
+        onShowing: (e, c) => {
+          const t = getTaskManager()?.getTask() || null;
+          c.menuElem.setAttribute('label', getParentMenuLabel(t));
+        },
         menus: [
+          taskStatusEntry(),
+          { menuType: 'separator' },
           entry('生成论文笔记', 'paper'),
           entry('生成综述笔记', 'review'),
           entry('离线重排缓存导读', 'relayout'),
@@ -105,8 +261,26 @@ async function startup({ rootURI }) {
 
 function shutdown() {
   closed = true;
+  if (typeof Services !== 'undefined' && Services.obs && quitObserverRegistered) {
+    for (const topic of QUIT_TOPICS) {
+      try {
+        Services.obs.removeObserver(quitObserver, topic);
+      } catch {}
+    }
+    quitObserverRegistered = false;
+  }
+  abortInFlightForQuit();
+  const mgr = getTaskManager();
+  if (!appQuitting && mgr && mgr.isActive()) {
+    try { mgr.cancelTask(null, '插件已停用或关闭'); } catch {}
+    clearTaskSnapshot();
+  }
   for (const k of menus) Zotero.MenuManager.unregisterMenu(k);
-  if (panel && !panel.closed) panel.close();
+  menus.length = 0;
+  if (panel && !panel.closed) {
+    panel.__pgForceClosing = true;
+    panel.close();
+  }
   registration?.destruct();
 }
 
@@ -158,9 +332,58 @@ async function pageData({ doc, scope }, n) {
   }
 }
 
-async function extractPageTexts(pdf, fingerprint, maxPages = 0) {
+function checkLive(w, taskCtx) {
+  if (appQuitting) throw makeQuittingError();
+  if (taskCtx) {
+    if (taskCtx.token) taskCtx.token.throwIfCancelled();
+    if (taskCtx.manager && taskCtx.taskId && !taskCtx.manager.isCurrent(taskCtx.taskId)) {
+      throw makeCancelledError('任务已取消');
+    }
+    if (closed) throw makeCancelledError('插件已关闭');
+    return;
+  }
+  if (w?.closed || closed) throw Error('任务已关闭');
+}
+
+function taskSetPhase(taskCtx, phase, message, extra) {
+  if (!taskCtx?.manager || !taskCtx.taskId) return;
+  taskCtx.manager.setPhase(taskCtx.taskId, phase, message, extra);
+  if (typeof taskCtx.persistSnapshot === 'function') {
+    taskCtx.persistSnapshot();
+  }
+}
+
+function taskUpdate(taskCtx, patch, persist = false) {
+  if (!taskCtx?.manager || !taskCtx.taskId) return;
+  taskCtx.manager.updateTask(taskCtx.taskId, patch);
+  if (persist && typeof taskCtx.persistSnapshot === 'function') {
+    taskCtx.persistSnapshot();
+  }
+}
+
+function taskSetPageProgress(taskCtx, current, total, label) {
+  if (!taskCtx?.manager || !taskCtx.taskId) return;
+  taskCtx.manager.setPageProgress(taskCtx.taskId, current, total, label);
+}
+
+function taskBeginRequest(taskCtx, current, total, timeoutMs, message) {
+  if (!taskCtx?.manager || !taskCtx.taskId) return;
+  taskCtx.manager.beginRequest(taskCtx.taskId, {
+    current,
+    total,
+    timeoutMs: timeoutMs || REQUEST_TIMEOUT_MS,
+    message,
+  });
+  if (typeof taskCtx.persistSnapshot === 'function') {
+    taskCtx.persistSnapshot();
+  }
+}
+
+async function extractPageTexts(pdf, fingerprint, maxPages = 0, status = null, taskCtx = null) {
   if (!pdf || typeof Zotero === 'undefined' || !Zotero.Reader) return [];
+  checkLive(null, taskCtx);
   const src = await documentOf(pdf);
+  checkLive(null, taskCtx);
   if (fingerprint && typeof src.doc.getData === 'function') {
     const data = await src.doc.getData();
     if (await hash(data.wrappedJSObject || data) !== fingerprint) {
@@ -177,16 +400,22 @@ async function extractPageTexts(pdf, fingerprint, maxPages = 0) {
   if (!Number.isSafeInteger(total) || total < 1) return [];
   const limit = maxPages > 0 ? Math.min(total, maxPages) : total;
   const texts = [];
+  if (taskCtx) taskSetPhase(taskCtx, 'extract', '正在提取正文文字层…');
   for (let i = 1; i <= limit; i++) {
+    checkLive(null, taskCtx);
+    taskSetPageProgress(taskCtx, i, limit, '提取正文文字层');
+    if (typeof status === 'function') status('本地提取正文文字层 · ' + i + ' / ' + limit + ' 页');
     const raw = await src.doc.getPage(i), page = raw.wrappedJSObject || raw;
     const d = await page.getTextContent(), data = d.wrappedJSObject || d;
+    checkLive(null, taskCtx);
     texts.push(Array.from(data.items, t => (t.str || '') + (t.hasEOL ? '\n' : ' ')).join('').trim());
   }
   return texts;
 }
 
-async function cropVisuals(pdf, result, settings, status) {
+async function cropVisuals(pdf, result, settings, status, taskCtx = null) {
   if (settings?.['嵌入关键原图'] !== '开启' || !pdf || !Array.isArray(result?.visuals)) return;
+  checkLive(null, taskCtx);
   const candidates = result.visuals.filter(
     v => v && v.verified === true && !v.ambiguous &&
       Number.isInteger(v.page) && v.page > 0 &&
@@ -200,6 +429,7 @@ async function cropVisuals(pdf, result, settings, status) {
   } catch {
     return;
   }
+  checkLive(null, taskCtx);
   const totalPages = src.doc?.numPages || 0;
   if (!totalPages) return;
 
@@ -209,12 +439,22 @@ async function cropVisuals(pdf, result, settings, status) {
     if (!byPage.has(v.page)) byPage.set(v.page, []);
     byPage.get(v.page).push(v);
   }
+  const totalCropPages = byPage.size;
+  if (!totalCropPages) return;
 
+  let doneCropPages = 0;
+  if (taskCtx) taskSetPhase(taskCtx, 'crop', '正在本地裁切关键原图…');
   for (const [pageNum, items] of byPage.entries()) {
+    checkLive(null, taskCtx);
+    doneCropPages += 1;
+    taskSetPageProgress(taskCtx, doneCropPages, totalCropPages, '本地裁切关键原图');
     let canvas = null;
     try {
-      if (typeof status === 'function') status('正在本地裁切关键原图 · PDF 第 ' + pageNum + ' 页…');
+      if (typeof status === 'function') {
+        status('正在本地裁切关键原图 · ' + doneCropPages + ' / ' + totalCropPages + ' 页（PDF 第 ' + pageNum + ' 页）…');
+      }
       const rawPage = await src.doc.getPage(pageNum);
+      checkLive(null, taskCtx);
       const page = rawPage.wrappedJSObject || rawPage;
       const args = new src.scope.Object();
       args.scale = 1;
@@ -237,8 +477,10 @@ async function cropVisuals(pdf, result, settings, status) {
       const task = page.render(opts);
       const timer = setTimeout(() => task.cancel(), 60000);
       try { await task.promise; } finally { clearTimeout(timer); }
+      checkLive(null, taskCtx);
 
       for (const v of items) {
+        checkLive(null, taskCtx);
         let cropCanvas = null;
         try {
           const [x1, y1, x2, y2] = v.bbox;
@@ -272,6 +514,7 @@ async function cropVisuals(pdf, result, settings, status) {
           }
           if (!dataURI.startsWith('data:image/jpeg;base64,') || dataURI.length > 260000) continue;
 
+          checkLive(null, taskCtx);
           v.clip = {
             dataURI,
             page: v.page,
@@ -279,13 +522,15 @@ async function cropVisuals(pdf, result, settings, status) {
             height: cropH,
             caption: '来源：PDF 第 ' + v.page + ' 页 · 原文裁片（不含私人标注）',
           };
-        } catch {
+        } catch (err) {
+          if (isCancelledError(err) || isQuittingError(err)) throw err;
           // Skip failed clip gracefully without breaking note rendering.
         } finally {
           if (cropCanvas) cropCanvas.width = cropCanvas.height = 0;
         }
       }
-    } catch {
+    } catch (err) {
+      if (isCancelledError(err) || isQuittingError(err)) throw err;
       // Skip failed page crop gracefully without breaking note rendering.
     } finally {
       if (canvas) canvas.width = canvas.height = 0;
@@ -295,9 +540,181 @@ async function cropVisuals(pdf, result, settings, status) {
 
 const join = (...args) => PathUtils.join(PathUtils.profileDir, 'PaperGuide', ...args);
 const read = async path => JSON.parse(await IOUtils.readUTF8(path));
-async function write(path, data) {
+async function write(path, data, liveCheck = null) {
   await IOUtils.makeDirectory(join(), { permissions: 448, ignoreExisting: true });
+  if (typeof liveCheck === 'function') liveCheck();
   await IOUtils.writeUTF8(path, JSON.stringify(data), { permissions: 384, tmpPath: path + '.tmp' });
+}
+
+function queueSnapshotOp(fn) {
+  snapshotWriteChain = snapshotWriteChain.then(fn, fn).catch(() => {});
+  return snapshotWriteChain;
+}
+
+function flushSnapshotQueue() {
+  return snapshotWriteChain;
+}
+
+function persistActiveSnapshot(forceTask) {
+  if (appQuitting) return snapshotWriteChain;
+  return queueSnapshotOp(async () => {
+    if (appQuitting) return;
+    if (typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') return;
+    const mgr = getTaskManager();
+    const task = forceTask !== undefined ? forceTask : (mgr ? mgr.getTask() : null);
+    const T = M().tasks;
+    const snap = T && task && T.isActive(task) ? T.serializeSnapshot(task) : null;
+    const path = join(ACTIVE_TASK_FILE);
+    if (!snap) {
+      if (mgr && mgr.isActive()) return;
+      await IOUtils.remove(path, { ignoreAbsent: true }).catch(() => {});
+      return;
+    }
+    await write(path, snap);
+  });
+}
+
+function clearTaskSnapshot(expectedTaskId = null) {
+  if (appQuitting) return snapshotWriteChain;
+  return queueSnapshotOp(async () => {
+    if (appQuitting) return;
+    if (typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') return;
+    const mgr = getTaskManager();
+    const cur = mgr ? mgr.getTask() : null;
+    const T = M().tasks;
+    if (cur && T && T.isActive(cur)) {
+      return;
+    }
+    if (expectedTaskId && cur && cur.id !== expectedTaskId && T && cur.status === T.STATES.INTERRUPTED) {
+      return;
+    }
+    await IOUtils.remove(join(ACTIVE_TASK_FILE), { ignoreAbsent: true }).catch(() => {});
+  });
+}
+
+async function cleanupOrphanTempDirs() {
+  const mgr = getTaskManager();
+  if (mgr && mgr.isActive()) return 0;
+  if (typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') return 0;
+  if (typeof IOUtils.getChildren !== 'function') return 0;
+  const dir = join();
+  if (!await IOUtils.exists(dir)) return 0;
+  let removed = 0;
+  try {
+    const children = await IOUtils.getChildren(dir);
+    for (const child of children) {
+      const base = String(child).split(/[\\/]/).pop() || '';
+      if (/^job-(?:part-)?[A-Za-z0-9_-]+$/.test(base)) {
+        await IOUtils.remove(child, { recursive: true, ignoreAbsent: true }).catch(() => {});
+        removed++;
+      }
+    }
+  } catch {}
+  return removed;
+}
+
+async function probeInterruptedArtifacts(snapshot) {
+  const digest = str(snapshot?.digest) ? snapshot.digest.trim() : '';
+  const result = { hasPending: false, parts: [] };
+  const action = str(snapshot?.action) ? snapshot.action.trim() : '';
+  if (
+    snapshot?.cacheEnabled === false ||
+    action === 'relayout' ||
+    action.startsWith('partial:')
+  ) {
+    return result;
+  }
+  if (!digest || typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') {
+    return result;
+  }
+
+  const pendingPath = join(digest + '.pending');
+  if (await IOUtils.exists(pendingPath)) {
+    try {
+      const rec = await read(pendingPath);
+      if (rec && rec.digest === digest && rec.raw != null) {
+        result.hasPending = true;
+      }
+    } catch {}
+  }
+
+  const ranges = Array.isArray(snapshot.ranges) ? snapshot.ranges : [];
+  if (ranges.length > 0) {
+    for (const r of ranges) {
+      if (!Array.isArray(r) || r.length < 2) continue;
+      const a = Number(r[0]), b = Number(r[1]);
+      if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b <= a) continue;
+      const partPath = join(digest + '-' + a + '-' + b + '.part');
+      let isValid = false;
+      if (await IOUtils.exists(partPath)) {
+        try {
+          const rows = await read(partPath);
+          isValid = validBatch(rows, a, b);
+        } catch {
+          isValid = false;
+        }
+      }
+      result.parts.push({ a, b, pages: b - a, valid: isValid });
+    }
+  } else if (typeof IOUtils.getChildren === 'function') {
+    const dir = join();
+    if (await IOUtils.exists(dir)) {
+      try {
+        const children = await IOUtils.getChildren(dir);
+        const prefix = digest + '-';
+        const found = [];
+        for (const child of children) {
+          const base = String(child).split(/[\\/]/).pop() || '';
+          if (!base.startsWith(prefix) || !base.endsWith('.part')) continue;
+          const rest = base.slice(prefix.length, -'.part'.length);
+          const m = rest.match(/^(\d+)-(\d+)$/);
+          if (!m) continue;
+          const a = Number(m[1]), b = Number(m[2]);
+          if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b <= a) continue;
+          let isValid = false;
+          try {
+            const rows = await read(child);
+            isValid = validBatch(rows, a, b);
+          } catch {
+            isValid = false;
+          }
+          found.push({ a, b, pages: b - a, valid: isValid });
+        }
+        found.sort((x, y) => x.a - y.a || x.b - y.b);
+        result.parts.push(...found);
+      } catch {}
+    }
+  }
+
+  return result;
+}
+
+async function recoverInterruptedTask(customMgr) {
+  const mgr = customMgr || getTaskManager();
+  if (!mgr || !M().tasks) return null;
+  if (mgr.isActive()) return null;
+  if (typeof IOUtils === 'undefined' || typeof PathUtils === 'undefined') return null;
+
+  await cleanupOrphanTempDirs();
+
+  const snapPath = join(ACTIVE_TASK_FILE);
+  if (!await IOUtils.exists(snapPath)) return null;
+
+  let snapshot;
+  try {
+    snapshot = await read(snapPath);
+  } catch {
+    await IOUtils.remove(snapPath, { ignoreAbsent: true }).catch(() => {});
+    return null;
+  }
+
+  if (!snapshot || typeof snapshot !== 'object' || !M().tasks.isActiveStatus(snapshot.status)) {
+    await IOUtils.remove(snapPath, { ignoreAbsent: true }).catch(() => {});
+    return null;
+  }
+
+  const probe = await probeInterruptedArtifacts(snapshot);
+  return mgr.restoreInterrupted(snapshot, probe);
 }
 const hash = async value => Array.from(
   new Uint8Array(await crypto.subtle.digest('SHA-256', typeof value === 'string' ? new TextEncoder().encode(value) : value)),
@@ -472,8 +889,15 @@ async function editKey(w, provider) {
   else await Services.logins.addLoginAsync(login);
 }
 
-async function request(cfg, key, system, content, usage) {
+async function request(cfg, key, system, content, usage, reqOpts = {}) {
+  const token = reqOpts && reqOpts.token ? reqOpts.token : null;
+  if (appQuitting) throw makeQuittingError();
+  if (token?.cancelled) throw makeCancelledError(token.reason);
+
   const map = providers || M().prompts.providers;
+  const timeoutMs = (reqOpts && Number(reqOpts.timeoutMs) > 0)
+    ? Math.floor(Number(reqOpts.timeoutMs))
+    : REQUEST_TIMEOUT_MS;
   const payload = {
     model: cfg.model,
     stream: false,
@@ -491,20 +915,62 @@ async function request(cfg, key, system, content, usage) {
   if (new TextEncoder().encode(body).length > 46 * 1048576) {
     throw Error('请求过大，已在发送前停止。');
   }
+
+  let activeCanceller = null;
+  let unregisterAbort = null;
+  const cleanupAbort = () => {
+    if (unregisterAbort) {
+      try { unregisterAbort(); } catch {}
+      unregisterAbort = null;
+    }
+    if (activeCanceller) {
+      inFlightCancellers.delete(activeCanceller);
+      activeCanceller = null;
+    }
+  };
+
   let res;
   try {
     res = await Zotero.HTTP.request('POST', map[cfg.provider], {
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body,
       logBodyLength: 0,
-      timeout: 360000,
+      timeout: timeoutMs,
       errorDelayMax: 0,
       errorDelayIntervals: [],
       noRetryOnThrottle: true,
       followRedirects: false,
       debug: false,
+      cancellerReceiver: fn => {
+        if (typeof fn !== 'function') return;
+        activeCanceller = fn;
+        inFlightCancellers.add(fn);
+        if (token && typeof token.setAbortHook === 'function') {
+          unregisterAbort = token.setAbortHook('http', () => {
+            try { fn(); } catch {}
+          });
+        }
+        if (appQuitting || token?.cancelled) {
+          try { fn(); } catch {}
+        }
+      },
     });
   } catch (e) {
+    cleanupAbort();
+    if (appQuitting) throw makeQuittingError();
+    const isZoteroCancelled =
+      (typeof Zotero !== 'undefined' && Zotero.HTTP?.CancelledException && e instanceof Zotero.HTTP.CancelledException) ||
+      e?.name === 'CancelledException';
+    if (isZoteroCancelled || token?.cancelled) {
+      throw makeCancelledError(token?.reason || '任务已取消');
+    }
+    const isZoteroTimeout =
+      (typeof Zotero !== 'undefined' && Zotero.HTTP?.TimeoutException && e instanceof Zotero.HTTP.TimeoutException) ||
+      e?.name === 'TimeoutException';
+    if (isZoteroTimeout) {
+      const capLabel = M().tasks ? M().tasks.formatDuration(timeoutMs) : Math.round(timeoutMs / 1000) + ' 秒';
+      throw makeTimeoutError('等待服务端响应超时（上限 ' + capLabel + '），远端状态未知，可能已计费，未自动重试。');
+    }
     const code = e.status || e.xmlhttp?.status;
     const detail = code
       ? 'HTTP ' + code + ' · ' + ({
@@ -517,7 +983,13 @@ async function request(cfg, key, system, content, usage) {
         }[code] || '请求失败')
       : '网络中断或超时，远端状态未知';
     throw Error(detail + '。可能已计费，未自动重试。');
+  } finally {
+    cleanupAbort();
   }
+
+  if (appQuitting) throw makeQuittingError();
+  if (token?.cancelled) throw makeCancelledError(token.reason);
+
   try {
     const packet = JSON.parse(res.responseText), c = packet.choices[0];
     usage.push(Number(packet.usage?.total_tokens) || null);
@@ -543,7 +1015,7 @@ async function targetFile(pdf) {
 
 function guard(item, pdf) {
   const parent = Zotero.Items.get(item.id);
-  if (!parent?.isRegularItem() || parent.deleted || parent.key !== item.key || !Zotero.Libraries.get(parent.libraryID).editable) {
+  if (!parent?.isRegularItem() || parent.deleted || parent.key !== item.key || !Zotero.Libraries.get(parent.libraryID)?.editable) {
     throw Error('父条目不可用或无编辑权限。');
   }
   if (pdf) {
@@ -621,13 +1093,18 @@ async function save(item, pdf, html) {
   return note;
 }
 
-async function offlineRelayout(w, item, pdf, cfg, status) {
+async function offlineRelayout(w, item, pdf, cfg, status, taskCtx = null) {
   guard(item, pdf);
+  const live = () => checkLive(w, taskCtx);
+  live();
   const report = typeof status === 'function' ? status : () => {};
+  taskSetPhase(taskCtx, 'cache', '正在查找本地缓存（离线重排，不联网）…');
   report('正在查找本地缓存（离线重排，不联网）…');
   const meta = metaOf(item);
   const fingerprint = cfg.full && pdf ? await targetFile(pdf) : '';
+  live();
   const found = await findLocalCache(item, pdf, cfg, fingerprint, meta);
+  live();
   if (!found || !found.record) {
     throw Error('未找到可离线重排的本地缓存（未联网）。请先生成一次导读，或检查是否更换了 PDF。');
   }
@@ -640,12 +1117,15 @@ async function offlineRelayout(w, item, pdf, cfg, status) {
     if (!texts.length) {
       try {
         report('正在本地读取 PDF 文字层以重验页码锚点（未联网）…');
-        texts = await extractPageTexts(pdf, fingerprint);
-      } catch {
+        texts = await extractPageTexts(pdf, fingerprint, 0, report, taskCtx);
+      } catch (e) {
+        if (isCancelledError(e) || isQuittingError(e)) throw e;
         texts = [];
       }
     }
+    live();
     if (texts.length > 0 && (!record.count || record.count === texts.length)) {
+      taskSetPhase(taskCtx, 'parse', '正在离线重验页码锚点…');
       const rev = M().anchors.reverifyRecord(record, texts);
       record = rev.record;
       missingAnchors = rev.missingAnchors;
@@ -660,9 +1140,11 @@ async function offlineRelayout(w, item, pdf, cfg, status) {
     }
   }
 
+  live();
   if (cfg.embedCrops && cfg.full && pdf) {
-    await cropVisuals(pdf, record.result, cfg.settings, report);
+    await cropVisuals(pdf, record.result, cfg.settings, report, taskCtx);
   }
+  live();
 
   record = {
     ...record,
@@ -677,12 +1159,15 @@ async function offlineRelayout(w, item, pdf, cfg, status) {
   return record;
 }
 
-async function readPdfBatches(w, pdf, fingerprint, status, tmp) {
-  const live = () => { if (w?.closed || closed) throw Error('任务已关闭'); };
+async function readPdfBatches(w, pdf, fingerprint, status, tmp, taskCtx = null) {
+  const live = () => checkLive(w, taskCtx);
+  live();
   await IOUtils.makeDirectory(join(), { permissions: 448, ignoreExisting: true });
   await IOUtils.makeDirectory(tmp, { permissions: 448 });
+  taskSetPhase(taskCtx, 'extract', '正在打开本地 PDF…');
   status('正在打开本地 PDF…');
   const src = await documentOf(pdf);
+  live();
   const data = await src.doc.getData();
   if (await hash(data.wrappedJSObject || data) !== fingerprint) {
     throw Error('阅读器正在使用另一个 PDF 版本，请关闭旧标签再重试。');
@@ -703,11 +1188,13 @@ async function readPdfBatches(w, pdf, fingerprint, status, tmp) {
   };
   for (let i = 1; i <= count; i++) {
     live();
-    status('本地解析正文和页图　' + i + ' / ' + count);
+    taskSetPageProgress(taskCtx, i, count, '提取正文与页图');
+    status('本地解析正文和页图　' + i + ' / ' + count + ' 页');
     let d;
     try { d = await pageData(src, i); } catch {
       throw Error('第 ' + i + ' 页无法渲染，请重新打开原文。未发送。');
     }
+    live();
     const bytes = d.image.length + new TextEncoder().encode(d.text).length;
     if (bytes > 32000000 || d.text.length > 180000) throw Error('第 ' + i + ' 页过大，未上传。');
     if (i - 1 - start >= 36 || size + bytes > 32000000 || chars + d.text.length > 180000) part();
@@ -715,9 +1202,11 @@ async function readPdfBatches(w, pdf, fingerprint, status, tmp) {
     size += bytes;
     chars += d.text.length;
     if (d.text.length < 60) sparse.push(i);
+    live();
     await IOUtils.writeUTF8(PathUtils.join(tmp, i + '.jpg64'), d.image, { permissions: 384 });
   }
   part();
+  live();
   if (fingerprint !== await targetFile(pdf)) {
     throw Error('处理期间 PDF 已变更。请重开阅读器再试。');
   }
@@ -747,13 +1236,24 @@ function buildBoundedTextPayload(meta, texts, footerText, maxChars = 160000) {
   return parts.join('\n\n');
 }
 
-async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status, transport = request) {
+function getPromptParentWindow(w) {
+  if (panel && !panel.closed) return panel;
+  if (w && !w.closed) return w;
+  if (typeof Zotero !== 'undefined' && typeof Zotero.getMainWindow === 'function') {
+    return Zotero.getMainWindow();
+  }
+  return w || null;
+}
+
+async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status, transport = request, taskCtx = null) {
   if (!['translation', 'visuals', 'guide'].includes(moduleName)) {
     throw Error('不支持的局部刷新模块：' + String(moduleName));
   }
   guard(item, pdf);
   policy(item);
 
+  const live = () => checkLive(w, taskCtx);
+  live();
   const report = typeof status === 'function' ? status : () => {};
   const { model, provider, review, full, cache, settings } = cfg;
   const meta = metaOf(item);
@@ -764,8 +1264,13 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
     throw Error('该条目没有摘要，请使用全文图文。');
   }
 
+  taskSetPhase(taskCtx, 'cache', '检查本地基础缓存…');
   report('检查本地基础缓存…');
   const fingerprint = full && pdf ? await targetFile(pdf) : '';
+  const digest = await digestOf(item, pdf, cfg, fingerprint, meta);
+  taskUpdate(taskCtx, { digest }, true);
+  live();
+
   let base = baseRecord?.result && valid(baseRecord.result) ? baseRecord : null;
   if (!base) {
     const found = await findLocalCache(item, pdf, cfg, fingerprint, meta);
@@ -777,7 +1282,6 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
 
   const built = M().prompts.buildPartialPrompt(moduleName, cfg, base.result);
   const { system, user } = built;
-  const live = () => { if (w?.closed || closed) throw Error('任务已关闭'); };
   const usage = [];
   const tmp = moduleName === 'visuals'
     ? join('job-part-' + Zotero.Utilities.randomString(16))
@@ -795,7 +1299,10 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
       reuseLabel = reuseLabel || '导读定位、直观机制、阅读路线、图表公式、术语与思考问题';
       if (!item.getField('abstractNote') && full && pdf) {
         if (!texts.length) {
-          try { texts = await extractPageTexts(pdf, fingerprint, 2); } catch { texts = []; }
+          try { texts = await extractPageTexts(pdf, fingerprint, 2, report, taskCtx); } catch (e) {
+            if (isCancelledError(e) || isQuittingError(e)) throw e;
+            texts = [];
+          }
         }
         scopeLabel = scopeLabel || '题名与前 2 页正文文字（用于提取原文摘要）';
         textContent = buildBoundedTextPayload(meta, texts.slice(0, 2), user);
@@ -808,7 +1315,7 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
       reuseLabel = reuseLabel || '题名摘要译文与重点图表公式';
       if (full && pdf && !texts.length) {
         report('正在本地读取 PDF 文字层（用于导读刷新）…');
-        texts = await extractPageTexts(pdf, fingerprint);
+        texts = await extractPageTexts(pdf, fingerprint, 0, report, taskCtx);
       }
       scopeLabel = scopeLabel || (
         full && texts.length
@@ -820,7 +1327,7 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
     } else {
       // moduleName === 'visuals'
       reuseLabel = reuseLabel || '题名摘要译文、定位、直观机制、阅读路线、术语与思考问题';
-      const batchInfo = await readPdfBatches(w, pdf, fingerprint, report, tmp);
+      const batchInfo = await readPdfBatches(w, pdf, fingerprint, report, tmp, taskCtx);
       texts = batchInfo.texts;
       ranges = batchInfo.ranges;
       const multi = ranges.length > 1;
@@ -831,28 +1338,53 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
     }
 
     live();
+    const retryPlan = M().tasks?.buildRetryPlan({
+      action: 'partial:' + moduleName,
+      full,
+      hasPending: false,
+      totalParts: ranges.length,
+      reusableParts: 0,
+      totalPages: texts.length,
+      reusablePages: 0,
+      fallbackCalls: calls,
+    }) || null;
+    taskUpdate(taskCtx, {
+      digest,
+      ranges,
+      totalParts: ranges.length,
+      totalPages: texts.length,
+      retryPlan,
+    }, true);
+
     const confirmText =
       '《' + item.getField('title') + '》\n\n' +
       provider + ' API  ·  ' + model + '  ·  ' + calls + ' 次请求，按量计费\n' +
       '读取范围：' + scopeLabel + '\n' +
       '复用本地模块：' + reuseLabel + '\n' +
       '不会发送 Zotero 笔记或批注。失败不会覆盖当前可用结果。\n\n确认发送？';
+    taskSetPhase(taskCtx, 'confirm', '等待确认 · ' + scopeLabel);
     report('等待确认 · ' + scopeLabel);
 
     let key = '';
-    if (transport === request) {
-      w.focus();
+    if (typeof taskCtx?.confirmFn === 'function') {
+      const ok = await taskCtx.confirmFn({ title: 'PaperGuide · 确认局部刷新', message: confirmText, calls, scope: scopeLabel });
+      if (!ok) return null;
+      live();
+    } else if (transport === request) {
+      const pWin = getPromptParentWindow(w);
+      if (pWin && !pWin.closed && typeof pWin.focus === 'function') pWin.focus();
       const creds = credentials(provider);
       if (!creds.saved && !creds.legacy) {
         throw Error('请点击阅读设置，先保存 ' + provider + ' API Key。');
       }
       if (!Services.prompt.confirm(
-        w,
+        pWin,
         'PaperGuide · 确认局部刷新',
         confirmText + (creds.legacy ? '\n将使用原模板已保存的 DeepSeek 凭据。' : '')
       )) {
         return null;
       }
+      live();
       key = (creds.saved || creds.legacy).password;
     }
 
@@ -861,8 +1393,14 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
       live();
       guard(item, pdf);
       policy(item);
-      report('正在局部刷新 · 请求 ' + (++attempts) + ' / ' + calls + '　关闭将停止后续批次');
-      return transport(cfg, key, sys, content, usage);
+      const reqNum = ++attempts;
+      const reqMsg = '等待服务端响应（局部刷新） · 请求 ' + reqNum + ' / ' + calls;
+      taskBeginRequest(taskCtx, reqNum, calls, REQUEST_TIMEOUT_MS, reqMsg);
+      report(reqMsg + '（单次超时上限 6 分）');
+      const reqOpts = taskCtx?.token ? { token: taskCtx.token, timeoutMs: REQUEST_TIMEOUT_MS } : {};
+      const resp = await transport(cfg, key, sys, content, usage, reqOpts);
+      live();
+      return resp;
     };
 
     let raw;
@@ -872,6 +1410,7 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
         const [a, b] = ranges[0];
         const blocks = [{ type: 'text', text: meta }];
         for (let n = a + 1; n <= b; n++) {
+          live();
           const url = await IOUtils.readUTF8(PathUtils.join(tmp, n + '.jpg64'));
           blocks.push(
             { type: 'text', text: 'PDF page ' + n + '\n' + texts[n - 1] },
@@ -883,8 +1422,10 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
       } else {
         const pieces = [];
         for (const [a, b] of ranges) {
+          live();
           const blocks = [{ type: 'text', text: meta }];
           for (let n = a + 1; n <= b; n++) {
+            live();
             const url = await IOUtils.readUTF8(PathUtils.join(tmp, n + '.jpg64'));
             blocks.push(
               { type: 'text', text: 'PDF page ' + n + '\n' + texts[n - 1] },
@@ -893,6 +1434,7 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
           }
           const batchSys = M().prompts.safe + '\n本批只提取每页的关键图、表、公式、定量数值、反例及原文短引/坐标框，返回 {"notes":[{"page":1,"evidence":"..."}]}，每页一项。';
           const resp = await ask(batchSys, blocks);
+          live();
           if (!validBatch(resp?.notes, a, b)) {
             throw Error('批次图表公式证据缺页，已停止。当前可用结果未被覆盖。');
           }
@@ -904,6 +1446,8 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
       raw = await ask(system, textContent);
     }
 
+    live();
+    taskSetPhase(taskCtx, 'parse', '正在合并局部刷新结果并核对锚点…');
     // Merge without mutating baseRecord or disk cache if merging fails.
     const mergedResult = M().parse.mergePartialResult(
       base.result,
@@ -912,9 +1456,9 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
       texts,
       M().anchors.verify
     );
+    live();
 
     const now = new Date().toISOString();
-    const digest = await digestOf(item, pdf, cfg, fingerprint, meta);
     const prevModules =
       base.modules && typeof base.modules === 'object' && !Array.isArray(base.modules)
         ? base.modules
@@ -943,18 +1487,23 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
     delete nextRecord.fromCache;
     delete nextRecord.offlineRelayout;
 
+    live();
     if (cache) {
       try {
-        await write(join(digest + '.json'), stripClipsForDisk(nextRecord));
+        await write(join(digest + '.json'), stripClipsForDisk(nextRecord), live);
+        live();
         await updateIndex(item, pdf, review, nextRecord);
-      } catch {
+      } catch (err) {
+        if (isCancelledError(err) || isQuittingError(err)) throw err;
         nextRecord.quality = (nextRecord.quality ? nextRecord.quality + ' ' : '') + '本地缓存保存失败。';
       }
     }
 
+    live();
     if (cfg.embedCrops && full && pdf) {
-      await cropVisuals(pdf, nextRecord.result, settings, report);
+      await cropVisuals(pdf, nextRecord.result, settings, report, taskCtx);
     }
+    live();
 
     const modLabel = { translation: '题名摘要译文', visuals: '重点图表公式', guide: '导读与路线' }[moduleName];
     const tokenText = usage.length === calls && usage.every(Boolean)
@@ -967,29 +1516,36 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
   }
 }
 
-async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
+async function analyze(w, item, pdf, cfg, fresh, status, transport = request, taskCtx = null) {
   guard(item, pdf);
   policy(item);
+  const live = () => checkLive(w, taskCtx);
+  live();
   const report = typeof status === 'function' ? status : () => {};
   const { model, provider, review, full, cache, prompt, settings } = cfg;
   const meta = metaOf(item);
   if (!full && !item.getField('abstractNote')) throw Error('该条目没有摘要，请使用全文图文。');
   if (full && !pdf) throw Error('未找到 PDF 正文。可先仅本地建卡。');
 
+  taskSetPhase(taskCtx, 'cache', '检查原文版本与本地缓存…');
   report('检查原文版本与本地缓存…');
   const fingerprint = full ? await targetFile(pdf) : '';
   const digest = await digestOf(item, pdf, cfg, fingerprint, meta);
+  taskUpdate(taskCtx, { digest }, true);
   const file = join(digest + '.json'), recovery = join(digest + '.pending');
-  const live = () => { if (w?.closed || closed) throw Error('任务已关闭'); };
+  live();
 
-  if (!fresh && cache && await IOUtils.exists(file)) {
+  const preferPending = Boolean(taskCtx?.preferPending);
+  if (!fresh && !preferPending && cache && await IOUtils.exists(file)) {
     let prior;
     try { prior = await read(file); } catch {}
     if (prior?.digest === digest && valid(prior.result) && (!full || prior.count > 0)) {
       const upgraded = M().parse.upgradeCacheRecord(prior);
+      live();
       if (cfg.embedCrops && full && pdf) {
-        await cropVisuals(pdf, upgraded.result, settings, report);
+        await cropVisuals(pdf, upgraded.result, settings, report, taskCtx);
       }
+      live();
       report('已载入本地导读 · 未联网');
       return { ...upgraded, fromCache: true };
     }
@@ -1001,11 +1557,12 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
   let texts = [], ranges = [], sparse = [];
   try {
     if (full) {
-      const batchInfo = await readPdfBatches(w, pdf, fingerprint, report, tmp);
+      const batchInfo = await readPdfBatches(w, pdf, fingerprint, report, tmp, taskCtx);
       texts = batchInfo.texts;
       ranges = batchInfo.ranges;
       sparse = batchInfo.sparse;
     }
+    live();
 
     const multi = ranges.length > 1;
     let recovered = null;
@@ -1016,21 +1573,41 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
       }
     }
 
+    const canReuseParts = multi && cache && (!fresh || Boolean(taskCtx?.reuseParts));
     const pieces = [], pending = [];
     for (const [a, b] of ranges) {
       const checkpoint = join(digest + '-' + a + '-' + b + '.part');
-      const done = multi && !fresh && cache && await IOUtils.exists(checkpoint) ? await read(checkpoint) : null;
+      const done = canReuseParts && await IOUtils.exists(checkpoint) ? await read(checkpoint) : null;
       if (validBatch(done, a, b)) pieces.push(...done);
       else pending.push({ a, b, checkpoint });
     }
 
-    const calls = pending.length + Number(multi || !full);
+    const calls = recovered ? 0 : (pending.length + Number(multi || !full));
+    const reusablePartsInit = Math.max(0, ranges.length - pending.length);
+    const retryPlan = M().tasks?.buildRetryPlan({
+      action: taskCtx?.action || (fresh ? 'fresh' : (review ? 'review' : 'paper')),
+      full,
+      hasPending: Boolean(recovered),
+      totalParts: ranges.length,
+      reusableParts: reusablePartsInit,
+      totalPages: texts.length,
+      reusablePages: pieces.length,
+      fallbackCalls: calls,
+    }) || null;
+    taskUpdate(taskCtx, {
+      digest,
+      ranges,
+      totalParts: ranges.length,
+      totalPages: texts.length,
+      retryPlan,
+    }, true);
+
     live();
     const scopeLine = full
       ? texts.length + ' 页正文及页面图像' + (multi ? '（分批阅读后汇总）' : '')
       : '仅题名与摘要';
     const reuseLine = pieces.length > 0
-      ? '已复用本地 ' + pieces.length + ' 页批次证据'
+      ? '已复用本地 ' + reusablePartsInit + ' / ' + ranges.length + ' 批（' + pieces.length + ' 页）'
       : '无（全新生成）';
     const confirmText =
       '《' + item.getField('title') + '》\n\n' +
@@ -1038,22 +1615,31 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
       '读取范围：' + scopeLine + '\n' +
       '复用项：' + reuseLine + '\n' +
       '包含题名、摘要和你的提示词。不会发送 Zotero 笔记或批注。已经印在正文里的笔迹也可能被发送。失败不会覆盖当前可用结果。\n\n确认发送并生成预览？';
-    report('等待确认 · ' + scopeLine);
+    if (!recovered) {
+      taskSetPhase(taskCtx, 'confirm', '等待确认 · ' + scopeLine);
+      report('等待确认 · ' + scopeLine);
+    }
 
     let key = '';
-    if (!recovered && transport === request) {
-      w.focus();
+    if (!recovered && typeof taskCtx?.confirmFn === 'function') {
+      const ok = await taskCtx.confirmFn({ title: 'PaperGuide · 确认发送', message: confirmText, calls, scope: scopeLine });
+      if (!ok) return null;
+      live();
+    } else if (!recovered && transport === request) {
+      const pWin = getPromptParentWindow(w);
+      if (pWin && !pWin.closed && typeof pWin.focus === 'function') pWin.focus();
       const creds = credentials(provider);
       if (!creds.saved && !creds.legacy) {
         throw Error('请点击阅读设置，先保存 ' + provider + ' API Key。');
       }
       if (!Services.prompt.confirm(
-        w,
+        pWin,
         'PaperGuide · 确认发送',
         confirmText + (creds.legacy ? '\n将使用原模板已保存的 DeepSeek 凭据。' : '')
       )) {
         return null;
       }
+      live();
       key = (creds.saved || creds.legacy).password;
     }
 
@@ -1063,17 +1649,26 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
       live();
       guard(item, pdf);
       policy(item);
-      report('正在生成导读 · 请求 ' + (++attempts) + ' / ' + calls + '　关闭将停止后续批次');
-      return transport(cfg, key, sys, content, usage);
+      const reqNum = ++attempts;
+      const reqMsg = '等待服务端响应 · 请求 ' + reqNum + ' / ' + calls;
+      taskBeginRequest(taskCtx, reqNum, calls, REQUEST_TIMEOUT_MS, reqMsg);
+      report(reqMsg + '（单次超时上限 6 分）');
+      const reqOpts = taskCtx?.token ? { token: taskCtx.token, timeoutMs: REQUEST_TIMEOUT_MS } : {};
+      const resp = await transport(cfg, key, sys, content, usage, reqOpts);
+      live();
+      return resp;
     };
 
     if (recovered) {
       raw = recovered.raw;
       usage.push(...(Array.isArray(recovered.usage) ? recovered.usage : []));
     } else {
+      let completedPartsCount = reusablePartsInit;
       for (const { a, b, checkpoint } of pending) {
+        live();
         const blocks = [{ type: 'text', text: meta }];
         for (let n = a + 1; n <= b; n++) {
+          live();
           const url = await IOUtils.readUTF8(PathUtils.join(tmp, n + '.jpg64'));
           blocks.push(
             { type: 'text', text: 'PDF page ' + n + '\n' + texts[n - 1] },
@@ -1086,11 +1681,29 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
         } else {
           const batchSys = M().prompts.safe + '\n' + prompt + '\n本批只返回 {"notes":[{"page":1,"evidence":"本页章节、图表、公式、论据、反例和术语。保留用于定位的原文短引，含摘要的页面保留完整摘要。"}]}，每页一项。';
           const response = await ask(batchSys, blocks);
+          live();
           if (!validBatch(response?.notes, a, b)) {
             throw Error('批次证据缺页，已停止。再次生成可复用成功批次。');
           }
-          if (cache) await write(checkpoint, response.notes);
+          if (cache) {
+            live();
+            await write(checkpoint, response.notes, live);
+          }
           pieces.push(...response.notes);
+          completedPartsCount += 1;
+          if (taskCtx && M().tasks) {
+            taskUpdate(taskCtx, {
+              retryPlan: M().tasks.buildRetryPlan({
+                action: taskCtx.action || (fresh ? 'fresh' : (review ? 'review' : 'paper')),
+                full,
+                hasPending: false,
+                totalParts: ranges.length,
+                reusableParts: cache ? Math.min(ranges.length, completedPartsCount) : 0,
+                totalPages: texts.length,
+                reusablePages: cache ? pieces.length : 0,
+              }),
+            }, true);
+          }
         }
       }
       if (multi) {
@@ -1101,20 +1714,26 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
       }
     }
 
+    live();
+    taskSetPhase(taskCtx, 'parse', '正在解析返回并核对页码锚点…');
     let result;
     try {
       result = clean(raw, texts);
     } catch (e) {
+      live();
       let saved = false;
       if (cache) {
         try {
-          await write(recovery, { digest, raw, count: texts.length, usage, pageTexts: texts, parts: ranges.length });
+          await write(recovery, { digest, raw, count: texts.length, usage, pageTexts: texts, parts: ranges.length }, live);
           saved = true;
-        } catch {}
+        } catch (writeErr) {
+          if (isCancelledError(writeErr) || isQuittingError(writeErr)) throw writeErr;
+        }
       }
       throw Error(e.message + (saved ? ' 已在本机保留返回内容，可离线修复。' : ' 未保存返回内容。') + ' 请勿反复提交。');
     }
 
+    live();
     const gaps = missing(result, JSON.parse(meta), full);
     let quality = sparse.length ? '第 ' + sparse.join('、') + ' 页文字层很少，主要依据图像。' : '';
     if (gaps.length) quality += (quality ? ' ' : '') + '本次未返回完整的' + gaps.join('、') + '，已保留其他内容。';
@@ -1139,20 +1758,26 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
       updatedAt: now,
     };
 
+    live();
     if (cache) {
       try {
-        await write(file, stripClipsForDisk(record));
+        await write(file, stripClipsForDisk(record), live);
+        live();
         await updateIndex(item, pdf, review, record);
+        live();
         await IOUtils.remove(recovery, { ignoreAbsent: true }).catch(() => {});
-      } catch {
+      } catch (err) {
+        if (isCancelledError(err) || isQuittingError(err)) throw err;
         quality += (quality ? ' ' : '') + '本地缓存保存失败。';
         record.quality = quality;
       }
     }
 
+    live();
     if (cfg.embedCrops && full && pdf) {
-      await cropVisuals(pdf, record.result, settings, report);
+      await cropVisuals(pdf, record.result, settings, report, taskCtx);
     }
+    live();
 
     report(
       recovered
@@ -1169,21 +1794,246 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request) {
   }
 }
 
-let busy = false;
+function resolveTaskTarget(task) {
+  if (!task || typeof Zotero === 'undefined' || !Zotero.Items) return { item: null, pdf: null };
+  let item = null;
+  if (task.itemID != null) {
+    item = Zotero.Items.get(task.itemID);
+  }
+  if (
+    (!item || item.deleted) &&
+    task.itemKey &&
+    task.libraryID != null &&
+    typeof Zotero.Items.getByLibraryAndKey === 'function'
+  ) {
+    item = Zotero.Items.getByLibraryAndKey(task.libraryID, task.itemKey);
+  }
+  if (!item || !item.isRegularItem() || item.deleted) item = null;
+
+  let pdf = null;
+  if (item) {
+    const atts = Zotero.Items.get(item.getAttachments()).filter(x => x?.isPDFAttachment() && !x.deleted);
+    if (task.pdfID != null) pdf = atts.find(a => a.id === task.pdfID) || null;
+    if (!pdf && task.pdfKey) pdf = atts.find(a => a.key === task.pdfKey) || null;
+    if (!pdf && atts.length === 1) pdf = atts[0];
+  }
+  return { item, pdf };
+}
+
+function runBackgroundTask(opts) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const mgr = o.manager || getTaskManager();
+  if (!mgr || !M().tasks) throw Error('任务管理器未初始化。');
+
+  const item = o.item;
+  const pdf = o.pdf || null;
+  const cfg = o.cfg;
+  const action = o.action || (o.moduleName ? 'partial:' + o.moduleName : (o.fresh ? 'fresh' : (cfg?.review ? 'review' : 'paper')));
+  const transport = typeof o.transport === 'function' ? o.transport : request;
+
+  const { task, token } = mgr.beginTask({
+    itemKey: item?.key || '',
+    itemID: item?.id ?? null,
+    libraryID: item?.libraryID ?? null,
+    itemTitle: item?.getField ? item.getField('title') : '',
+    pdfKey: pdf?.key || null,
+    pdfID: pdf?.id ?? null,
+    pdfName: pdf?.attachmentFilename || (pdf?.getField ? pdf.getField('title') : ''),
+    action,
+    model: cfg?.model || '',
+    provider: cfg?.provider || '',
+    full: cfg ? Boolean(cfg.full) : true,
+    review: cfg ? Boolean(cfg.review) : false,
+    cacheEnabled: cfg ? Boolean(cfg.cache) : true,
+  });
+
+  const taskId = task.id;
+  currentTaskRun = {
+    taskId,
+    itemID: item?.id ?? null,
+    itemKey: item?.key || '',
+    libraryID: item?.libraryID ?? null,
+    pdfID: pdf?.id ?? null,
+    pdfKey: pdf?.key || null,
+    action,
+    review: Boolean(cfg?.review),
+    fresh: Boolean(o.fresh),
+    moduleName: o.moduleName || null,
+    baseRecord: o.baseRecord || null,
+  };
+
+  persistActiveSnapshot();
+
+  let lastStatusMsg = '';
+  const statusCb = msg => {
+    if (token.cancelled || !mgr.isCurrent(taskId)) return;
+    lastStatusMsg = String(msg || '');
+    if (typeof o.onStatus === 'function') {
+      try { o.onStatus(lastStatusMsg); } catch {}
+    }
+  };
+
+  const taskCtx = {
+    taskId,
+    token,
+    manager: mgr,
+    action,
+    reuseParts: Boolean(o.reuseParts),
+    preferPending: Boolean(o.preferPending),
+    confirmFn: typeof o.confirmFn === 'function' ? o.confirmFn : null,
+    persistSnapshot: () => persistActiveSnapshot(),
+  };
+
+  const promise = (async () => {
+    try {
+      let res;
+      if (action === 'relayout') {
+        res = await offlineRelayout(o.windowRef || null, item, pdf, cfg, statusCb, taskCtx);
+      } else if (o.moduleName) {
+        res = await analyzePartial(
+          o.windowRef || null,
+          item,
+          pdf,
+          cfg,
+          o.moduleName,
+          o.baseRecord || null,
+          statusCb,
+          transport,
+          taskCtx
+        );
+      } else {
+        res = await analyze(
+          o.windowRef || null,
+          item,
+          pdf,
+          cfg,
+          Boolean(o.fresh),
+          statusCb,
+          transport,
+          taskCtx
+        );
+      }
+
+      if (appQuitting) return null;
+
+      if (!res) {
+        if (!token.cancelled && mgr.isCurrent(taskId)) {
+          mgr.cancelTask(taskId, '确认前已取消，未发送请求');
+          mgr.dismissTask(taskId);
+        }
+        await clearTaskSnapshot(taskId);
+        return null;
+      }
+
+      if (token.cancelled || !mgr.isCurrent(taskId)) {
+        return null;
+      }
+
+      mgr.completeTask(taskId, {
+        record: res,
+        summary: lastStatusMsg || '导读已生成',
+      });
+      await clearTaskSnapshot(taskId);
+      return res;
+    } catch (e) {
+      if (appQuitting || isQuittingError(e)) {
+        return null;
+      }
+      if (isCancelledError(e)) {
+        if (mgr.isCurrent(taskId)) {
+          mgr.cancelTask(taskId, e.message || '用户取消任务');
+        }
+        if (!mgr.isActive()) {
+          await clearTaskSnapshot(taskId);
+        }
+        return null;
+      }
+      if (isTimeoutError(e)) {
+        if (mgr.isCurrent(taskId)) {
+          mgr.timeoutTask(taskId, e.message);
+        }
+        await clearTaskSnapshot(taskId);
+        return null;
+      }
+      if (mgr.isCurrent(taskId)) {
+        mgr.failTask(taskId, { error: e });
+      }
+      await clearTaskSnapshot(taskId);
+      return null;
+    } finally {
+      if (activeRunPromise === promise) {
+        activeRunPromise = null;
+      }
+    }
+  })();
+
+  activeRunPromise = promise;
+  return { taskId, token, promise };
+}
+
+function openDialogWindow(item, picked, action) {
+  const win = Zotero.getMainWindow();
+  const w = panel = win.openDialog(
+    'chrome://paperguide/content/window.xhtml',
+    '_blank',
+    'chrome,centerscreen,resizable,dialog=no,width=840,height=760'
+  );
+  w.__pgForceClosing = false;
+  w.__pgItemID = item ? item.id : null;
+  w.addEventListener('load', () => {
+    setup(w, item, picked, action).catch(e => {
+      const el = w.document.getElementById('status');
+      if (el) {
+        el.textContent = '无法打开 · ' + e.message;
+        el.className = 'error';
+      }
+    });
+  }, { once: true });
+  return w;
+}
+
+function openTaskCenter() {
+  const mgr = getTaskManager();
+  const task = mgr ? mgr.getTask() : null;
+  if (task && mgr.isActive()) {
+    mgr.markForeground(task.id);
+    persistActiveSnapshot();
+  }
+
+  const target = resolveTaskTarget(task);
+  const targetItemID = target.item ? target.item.id : null;
+
+  if (panel && !panel.closed) {
+    const sameItem = !task || panel.__pgItemID === targetItemID;
+    if (sameItem) {
+      if (typeof panel.__pgFocusTask === 'function') {
+        try { panel.__pgFocusTask(); } catch {}
+      }
+      panel.focus();
+      return;
+    }
+    panel.__pgForceClosing = true;
+    panel.close();
+  }
+
+  openDialogWindow(target.item, target.pdf, 'task-center');
+}
+
 function launch(action) {
   const win = Zotero.getMainWindow();
-  if (busy) {
-    if (panel && !panel.closed) panel.focus();
-    else win.alert('PaperGuide 正在等待上一请求结束。');
+  const mgr = getTaskManager();
+  if (mgr && mgr.isActive()) {
+    openTaskCenter();
     return;
   }
   if (panel && !panel.closed) {
     panel.focus();
     if (action === 'settings') {
-      panel.document.getElementById('settings').click();
+      panel.document.getElementById('settings')?.click();
       return;
     }
     if (!Services.prompt.confirm(panel, 'PaperGuide', '关闭当前预览并重新打开？未保存的预览和设置将丢失。')) return;
+    panel.__pgForceClosing = true;
     panel.close();
   }
   const tab = win.Zotero_Tabs;
@@ -1197,32 +2047,35 @@ function launch(action) {
     win.alert('PaperGuide · 请只选中一篇文献或它的正文 PDF。游离附件需先关联父条目。');
     return;
   }
-  const w = panel = win.openDialog(
-    'chrome://paperguide/content/window.xhtml',
-    '_blank',
-    'chrome,centerscreen,resizable,dialog=no,width=840,height=760'
-  );
-  w.addEventListener('load', () => {
-    setup(w, item, picked, action).catch(e => {
-      w.document.getElementById('status').textContent = '无法打开 · ' + e.message;
-    });
-  }, { once: true });
+  openDialogWindow(item, picked, action);
 }
 
 async function setup(w, item, picked, action) {
   const d = w.document, $ = i => d.getElementById(i);
+  const mgr = getTaskManager();
+  const T = M().tasks;
+  w.__pgItemID = item ? item.id : null;
+
   const status = (msg, err = false) => {
-    if (!w.closed) {
+    if (!w.closed && $('status')) {
       $('status').textContent = msg;
       $('status').className = err ? 'error' : '';
     }
   };
-  const files = item ? Zotero.Items.get(item.getAttachments()).filter(x => x.isPDFAttachment() && !x.deleted) : [];
+  const files = item ? Zotero.Items.get(item.getAttachments()).filter(x => x?.isPDFAttachment() && !x.deleted) : [];
   const current = () => files[$('pdf').selectedIndex] || null;
   const isReview = () => $('kind').value === 'review';
   const settingsFile = join('settings.json');
   let raw = await IOUtils.exists(settingsFile) ? (await read(settingsFile)).raw : defaults;
+  if (w.closed) return;
   let html = '', record = null, savable = false;
+  let uiBusy = false;
+  let inSettings = false;
+  let taskCenterMode = action === 'task-center';
+  let renderedTaskId = null;
+  let tickTimer = null;
+  let closePromptOpen = false;
+  let lastCancelCloseAt = 0;
 
   const controls = [
     'generate', 'refresh', 'relayout', 'refreshScope',
@@ -1230,34 +2083,106 @@ async function setup(w, item, picked, action) {
     'apply', 'key', 'back', 'reset', 'migratePrompts',
     'provider', 'model', 'config',
   ];
-  const run = fn => async () => {
-    if (busy) return;
-    busy = true;
+
+  w.__pgForceClosing = false;
+
+  const closeWindowSafely = () => {
+    w.__pgForceClosing = true;
+    w.close();
+  };
+
+  const confirmCloseIfActive = () => {
+    if (w.__pgForceClosing || appQuitting) return true;
+    if (!mgr || !mgr.isActive()) return true;
+    if (closePromptOpen) return false;
+    if (Date.now() - lastCancelCloseAt < 300) return false;
+    closePromptOpen = true;
     try {
-      for (const c of [...controls, 'save']) {
-        const el = $(c);
-        if (el) el.disabled = true;
+      const t = mgr.getTask();
+      const title = t?.itemTitle ? '《' + t.itemTitle + '》' : '当前文献';
+      const ps = Services.prompt;
+      // CRITICAL (Zotero 10 confirmed): Esc ALWAYS returns 1 (BUTTON_POS_1).
+      // Slot 0 (default): 后台继续 | Slot 1 (Esc): 返回 | Slot 2 (destructive): 取消任务
+      const flags =
+        (ps.BUTTON_POS_0 * ps.BUTTON_TITLE_IS_STRING) +
+        (ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING) +
+        (ps.BUTTON_POS_2 * ps.BUTTON_TITLE_IS_STRING) +
+        ps.BUTTON_POS_0_DEFAULT;
+      const choice = ps.confirmEx(
+        w,
+        'PaperGuide · 任务进行中',
+        '当前正在处理' + title + '。\n\n' +
+        '「后台继续」将关闭此窗口并在后台继续运行，稍后可从 PaperGuide 菜单重新打开查看进度与结果。\n' +
+        '「取消任务」将尝试中止当前请求并停止后续批次（已发送的请求仍可能计费）。',
+        flags,
+        '后台继续',
+        '返回',
+        '取消任务',
+        null,
+        { value: false }
+      );
+      if (choice === 0) {
+        mgr.markBackground(t?.id);
+        persistActiveSnapshot();
+        return true;
       }
-      await fn();
-    } catch (e) {
-      status('PaperGuide · ' + String(e.message || '操作失败').slice(0, 240), true);
+      if (choice === 2) {
+        mgr.cancelTask(t?.id, '关闭窗口时取消任务');
+        clearTaskSnapshot(t?.id);
+        return true;
+      }
+      lastCancelCloseAt = Date.now();
+      return false;
     } finally {
-      busy = false;
-      if (!w.closed) {
-        for (const c of controls) {
-          const el = $(c);
-          if (el) el.disabled = false;
-        }
-        $('save').disabled = !savable;
-      }
+      closePromptOpen = false;
     }
   };
 
+  const handleCloseEvent = ev => {
+    if (w.__pgForceClosing || appQuitting) return;
+    if (!mgr || !mgr.isActive()) return;
+    ev.preventDefault();
+    ev.stopPropagation?.();
+    if (confirmCloseIfActive()) {
+      closeWindowSafely();
+    }
+  };
+
+  w.addEventListener('close', handleCloseEvent);
+  w.addEventListener('DOMWindowClose', handleCloseEvent);
+  w.addEventListener('keydown', ev => {
+    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && String(ev.key).toLowerCase() === 'w') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (confirmCloseIfActive()) {
+        closeWindowSafely();
+      }
+    }
+  }, true);
+
+  const syncControlDisabled = () => {
+    if (w.closed) return;
+    const locked = uiBusy || Boolean(mgr && mgr.isActive());
+    for (const c of controls) {
+      const el = $(c);
+      if (el) el.disabled = locked;
+    }
+    if ($('save')) $('save').disabled = locked || !savable || !item;
+  };
+
   const setMode = prefs => {
-    $('notes').hidden = $('actions').hidden = prefs;
-    $('rules').hidden = $('prefsActions').hidden = !prefs;
+    inSettings = Boolean(prefs);
+    $('notes').hidden = inSettings;
+    $('actions').hidden = inSettings || !item;
+    $('rules').hidden = !inSettings;
+    $('prefsActions').hidden = !inSettings;
+    if ($('back')) {
+      $('back').hidden = !item && !inSettings;
+      $('back').textContent = item ? '笔记预览' : '任务状态';
+    }
     $('main').scrollTop = 0;
   };
+
   const refreshMigrationBanner = text => {
     const banner = $('migrationBanner');
     if (banner) banner.hidden = !M().prompts.needsPromptMigration(text);
@@ -1273,23 +2198,49 @@ async function setup(w, item, picked, action) {
     '[设置]\n服务=' + $('provider').value + '\n模型=' + $('model').value.trim()
   );
 
+  function renderNoItemPlaceholder(task) {
+    if (w.closed || item) return;
+    const msg = task && task.status !== T?.STATES?.IDLE
+      ? '原文献条目不可用或已被删除，此处仅展示任务状态与说明；如需清理，可点击上方「清除状态」。'
+      : '当前没有进行中的任务。请在 Zotero 文献列表中选中一篇文献或正文 PDF，然后从 PaperGuide 菜单选择生成论文笔记、综述笔记或离线重排。';
+    const p = d.createElementNS('http://www.w3.org/1999/xhtml', 'p');
+    p.textContent = msg;
+    $('preview').replaceChildren(p);
+    $('choose').hidden = true;
+    $('actions').hidden = true;
+    savable = false;
+    html = '';
+    record = null;
+  }
+
   async function preview(r, enable) {
+    if (!item) {
+      renderNoItemPlaceholder(mgr?.getTask() || null);
+      return;
+    }
     const pdf = current(), cfg = config(raw, isReview());
     const text = await render(item, pdf, isReview(), r, cfg.settings);
+    if (w.closed) return;
     const doc = new DOMParser().parseFromString('<!doctype html><body>' + text, 'text/html');
     $('preview').replaceChildren(...Array.from(doc.body.childNodes, n => d.importNode(n, true)));
     $('main').scrollTop = 0;
     record = r;
     html = text;
-    savable = enable;
-    $('save').disabled = !enable;
+    savable = Boolean(enable);
+    syncControlDisabled();
     $('who').textContent =
       cfg.provider + ' · ' + cfg.settings['阅读范围'] +
       (cfg.settings['论文结构'] && cfg.settings['论文结构'] !== '自动' ? ' · ' + cfg.settings['论文结构'] : '');
   }
 
   async function local(enable) {
+    renderedTaskId = null;
+    if (!item) {
+      renderNoItemPlaceholder(mgr?.getTask() || null);
+      return;
+    }
     await preview(null, enable);
+    if (w.closed) return;
     status(
       enable
         ? '本地版已就绪 · 不含 AI 导读，确认后新建子笔记。'
@@ -1297,18 +2248,433 @@ async function setup(w, item, picked, action) {
     );
   }
 
-  async function generate(fresh) {
-    const cfg = config(raw, isReview());
-    if (files.length > 1 && !current() && cfg.full) throw Error('请选择正文 PDF。');
-    const r = await analyze(w, item, current(), cfg, fresh, status);
-    if (w.closed) return;
-    w.focus();
-    if (!r) {
-      status('已取消，未发送。');
+  const runLocal = fn => async () => {
+    if (uiBusy || (mgr && mgr.isActive())) return;
+    uiBusy = true;
+    syncControlDisabled();
+    try {
+      await fn();
+    } catch (e) {
+      status('PaperGuide · ' + String(e.message || '操作失败').slice(0, 240), true);
+    } finally {
+      uiBusy = false;
+      syncControlDisabled();
+    }
+  };
+
+  function startManagedAction({
+    taskAction,
+    fresh = false,
+    moduleName = null,
+    baseRecord = null,
+    reuseParts = false,
+    preferPending = false,
+  }) {
+    if (!item) {
+      status('PaperGuide · 当前无关联文献条目，无法发起任务。', true);
       return;
     }
-    await preview(r, true);
+    if (uiBusy) return;
+    if (mgr && mgr.isActive()) {
+      taskCenterMode = true;
+      syncTaskUI();
+      return;
+    }
+    const prev = mgr ? mgr.getTask() : null;
+    if (prev && prev.status === T?.STATES?.COMPLETED && prev.result && !prev.savedNoteId) {
+      const prevTitle = prev.itemTitle ? '《' + prev.itemTitle + '》' : '上一篇文献';
+      const noCacheWarn = prev.cacheEnabled === false
+        ? '\n\n注意：该结果在“关闭本地缓存”模式下生成，仅保存在本次会话内存中，覆盖后将无法找回。'
+        : '';
+      const confirmMsg =
+        '当前有未保存的已完成导读结果（' + prevTitle + '）。开始新任务将覆盖该会话结果。' +
+        noCacheWarn +
+        '\n\n确认继续开始新任务？';
+      if (!Services.prompt.confirm(w, 'PaperGuide · 覆盖未保存结果', confirmMsg)) {
+        return;
+      }
+    }
+    let cfg;
+    try {
+      cfg = config(raw, isReview());
+      if (files.length > 1 && !current() && cfg.full && taskAction !== 'partial:translation') {
+        throw Error('请选择正文 PDF。');
+      }
+    } catch (e) {
+      status('PaperGuide · ' + String(e.message || '操作失败').slice(0, 240), true);
+      return;
+    }
+
+    renderedTaskId = null;
+    try {
+      const { promise } = runBackgroundTask({
+        item,
+        pdf: current(),
+        cfg,
+        action: taskAction,
+        fresh,
+        moduleName,
+        baseRecord,
+        reuseParts,
+        preferPending,
+        windowRef: w,
+        onStatus: msg => {
+          if (!w.closed) status(msg);
+        },
+      });
+      promise.then(res => {
+        if (w.closed) return;
+        const latest = mgr?.getTask();
+        if (!res && !latest) {
+          status('已取消，未发送。');
+        }
+      });
+    } catch (e) {
+      status('PaperGuide · ' + String(e.message || '操作失败').slice(0, 240), true);
+    }
   }
+
+  const matchesCurrentItem = task => {
+    if (!task || !item) return false;
+    if (task.itemID != null && task.itemID === item.id) return true;
+    if (task.itemKey && task.itemKey === item.key) return true;
+    return false;
+  };
+
+  async function applyCompletedPreview(task, forceSwitchToNotes = false) {
+    if (!task || task.status !== T?.STATES?.COMPLETED || !task.result) return;
+    if (!matchesCurrentItem(task)) return;
+    if (forceSwitchToNotes && inSettings) setMode(false);
+    if (task.review !== undefined && $('kind')) {
+      $('kind').value = task.review ? 'review' : 'paper';
+    }
+    if (task.pdfID != null || task.pdfKey) {
+      const idx = files.findIndex(f =>
+        (task.pdfID != null && f.id === task.pdfID) ||
+        (task.pdfKey && f.key === task.pdfKey)
+      );
+      if (idx >= 0) $('pdf').selectedIndex = idx;
+    }
+    renderedTaskId = task.id;
+    await preview(task.result, !task.savedNoteId);
+    if (!w.closed) {
+      const cacheNote = task.cacheEnabled === false ? '（未写本地缓存，仅在当前会话保留）' : '';
+      const saveNote = task.savedNoteId ? '已保存子笔记。' : '请核对后点击「新建子笔记」确认保存。';
+      status((task.lastMessage || '导读已生成') + ' · ' + saveNote + cacheNote);
+    }
+  }
+
+  function updateTickTimer(active) {
+    if (active && !w.closed) {
+      if (!tickTimer) {
+        tickTimer = w.setInterval(() => {
+          if (w.closed) {
+            if (tickTimer) {
+              w.clearInterval(tickTimer);
+              tickTimer = null;
+            }
+            return;
+          }
+          syncTaskUI();
+        }, 1000);
+      }
+    } else if (tickTimer) {
+      w.clearInterval(tickTimer);
+      tickTimer = null;
+    }
+  }
+
+  function syncTaskUI(ev) {
+    if (w.closed || !T) return;
+    const task = mgr ? mgr.getTask() : null;
+    const active = Boolean(task && T.isActive(task));
+    updateTickTimer(active);
+    syncControlDisabled();
+
+    const bar = $('taskBar');
+    if (!bar) return;
+
+    if (!task) {
+      if (!taskCenterMode) {
+        bar.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      bar.className = '';
+      $('taskBadge').textContent = '空闲';
+      $('taskBadge').className = '';
+      $('taskTitle').textContent = '当前无进行中的任务';
+      $('taskMeta').textContent = '';
+      $('taskElapsed').textContent = '';
+      $('taskPhase').hidden = true;
+      $('taskDetail').hidden = false;
+      $('taskDetail').textContent = '空闲状态 · 从 Zotero 菜单选择论文即可开始新任务。';
+      $('taskBtns').hidden = true;
+      for (const b of ['taskBg', 'taskCancel', 'taskPreview', 'taskRetry', 'taskDismiss']) {
+        if ($(b)) $(b).hidden = true;
+      }
+      if (!item) renderNoItemPlaceholder(null);
+      return;
+    }
+
+    bar.hidden = false;
+    const nowMs = Date.now();
+    const elapsedMs = task.startedAt ? Math.max(0, (task.finishedAt || nowMs) - task.startedAt) : 0;
+
+    let barClass = '';
+    let badgeClass = '';
+    let badgeText = T.getStateLabel(task.status);
+    if (active) {
+      barClass = 'state-active';
+      badgeClass = 'badge-active';
+      badgeText = task.backgrounded ? '后台运行中' : T.getStateLabel(task.status);
+    } else if (task.status === T.STATES.COMPLETED) {
+      barClass = 'state-completed';
+      badgeClass = 'badge-completed';
+      badgeText = task.savedNoteId ? '已完成（已保存）' : '已完成（待保存）';
+    } else if (task.status === T.STATES.CANCELLED || task.status === T.STATES.INTERRUPTED) {
+      barClass = 'state-warn';
+      badgeClass = 'badge-warn';
+    } else if (task.status === T.STATES.FAILED || task.status === T.STATES.TIMED_OUT) {
+      barClass = 'state-error';
+      badgeClass = 'badge-error';
+    }
+
+    bar.className = barClass;
+    $('taskBadge').className = badgeClass;
+    $('taskBadge').textContent = badgeText;
+    $('taskTitle').textContent = '《' + (task.itemTitle || task.pdfName || '当前文献') + '》';
+    $('taskMeta').textContent =
+      (task.actionLabel || T.getActionLabel(task.action)) +
+      (task.model ? ' · ' + (task.provider ? task.provider + ' / ' : '') + task.model : '') +
+      (task.cacheEnabled === false ? ' · 不写缓存' : '');
+    $('taskElapsed').textContent = active
+      ? '已用 ' + T.formatDuration(elapsedMs)
+      : (elapsedMs > 0 ? '总用时 ' + T.formatDuration(elapsedMs) : '');
+
+    // Phase & progress line (NO percentages, NO ETA)
+    let phaseText = '';
+    if (active) {
+      if (task.phase === T.PHASES.REQUEST && task.requestProgress) {
+        phaseText = '当前阶段：' + T.getPhaseLabel(task.phase) + ' · ' + T.formatRequestProgress(task.requestProgress, nowMs);
+      } else if (
+        (task.phase === T.PHASES.EXTRACT || task.phase === T.PHASES.CROP) &&
+        task.pageProgress &&
+        task.pageProgress.total > 0
+      ) {
+        phaseText = '当前阶段：' + T.getPhaseLabel(task.phase) + ' · ' + T.formatPageProgress(task.pageProgress);
+      } else {
+        phaseText = '当前阶段：' + (task.phaseLabel || T.getPhaseLabel(task.phase));
+      }
+    } else if (task.status === T.STATES.COMPLETED) {
+      phaseText = task.savedNoteId
+        ? '已保存为子笔记 · 如需再次查看可点下方预览'
+        : '结果已就绪 · 无需再次请求，请核对预览后手动点击「新建子笔记」保存';
+    } else if (task.status === T.STATES.INTERRUPTED) {
+      phaseText = task.interruptedInfo?.hasPending
+        ? '检测到本地待恢复结果（.pending），可离线恢复（0 次联网请求）'
+        : '上次会话异常中断 · 未自动重发付费请求';
+    } else if (task.status === T.STATES.TIMED_OUT) {
+      phaseText = '单次请求等待超时 · 已释放占用，未自动重试';
+    } else if (task.status === T.STATES.CANCELLED) {
+      phaseText = '任务已中止 · 已释放占用，后续批次已停止';
+    } else if (task.status === T.STATES.FAILED) {
+      phaseText = '任务已失败 · 已释放占用，未自动重试';
+    }
+    $('taskPhase').hidden = !phaseText;
+    $('taskPhase').textContent = phaseText;
+
+    // Detail line (recent progress / billing notice / error / retry plan)
+    const details = [];
+    if (active) {
+      if (str(task.lastMessage)) details.push('最近进展：' + task.lastMessage);
+    } else if (task.status === T.STATES.INTERRUPTED) {
+      if (str(task.interruptedInfo?.summary)) details.push(task.interruptedInfo.summary);
+      if (str(task.retryPlan?.description) && !details.some(x => x.includes(task.retryPlan.description))) {
+        details.push(task.retryPlan.description);
+      }
+    } else if (task.status === T.STATES.COMPLETED) {
+      if (str(task.lastMessage)) details.push(task.lastMessage);
+      if (task.cacheEnabled === false) {
+        details.push('当前设置已关闭本地缓存，结果仅保存在本次会话内存中；关闭并重新打开本窗口前可随时找回。');
+      }
+    } else {
+      if (str(task.error)) details.push('原因：' + task.error);
+      if (str(task.notice) && (!task.error || !task.error.includes(task.notice))) {
+        details.push(task.notice);
+      }
+      if (str(task.retryPlan?.description)) {
+        details.push(task.retryPlan.description);
+      }
+    }
+    $('taskDetail').hidden = !details.length;
+    $('taskDetail').textContent = details.join('\n');
+
+    // Action buttons visibility
+    const showBg = active;
+    const showCancel = active;
+    const isSameItem = matchesCurrentItem(task);
+    const showPreview = task.status === T.STATES.COMPLETED && Boolean(task.result);
+    const canRetryState = [
+      T.STATES.FAILED,
+      T.STATES.CANCELLED,
+      T.STATES.TIMED_OUT,
+      T.STATES.INTERRUPTED,
+    ].includes(task.status);
+    const showRetry = canRetryState && isSameItem;
+    const showDismiss = !active;
+
+    $('taskBg').hidden = !showBg;
+    $('taskCancel').hidden = !showCancel;
+    $('taskPreview').hidden = !showPreview;
+    if (showPreview) {
+      $('taskPreview').textContent = isSameItem ? '查看结果预览' : '切换到该论文查看预览';
+    }
+    $('taskRetry').hidden = !showRetry;
+    if (showRetry) {
+      $('taskRetry').textContent = (
+        task.status === T.STATES.INTERRUPTED &&
+        task.interruptedInfo?.hasPending &&
+        !(task.action && task.action.startsWith('partial:'))
+      )
+        ? '离线恢复（0 请求）'
+        : (task.action === 'relayout' ? '重新离线重排' : '重试（先看范围）');
+    }
+    $('taskDismiss').hidden = !showDismiss;
+    $('taskBtns').hidden = !(showBg || showCancel || showPreview || showRetry || showDismiss);
+
+    // Sync status banner on terminal transitions or while active
+    if (active) {
+      status(T.formatStatusSummary(task, nowMs), false);
+    } else if (ev && ['fail', 'timeout', 'cancel'].includes(ev.type)) {
+      status(T.formatStatusSummary(task, nowMs), true);
+    } else if (ev && ev.type === 'complete' && task.result) {
+      if (isSameItem && renderedTaskId !== task.id) {
+        applyCompletedPreview(task, false).catch(e => {
+          status('PaperGuide · 渲染结果失败：' + e.message, true);
+        });
+      } else if (!isSameItem) {
+        status(T.formatStatusSummary(task, nowMs), false);
+      }
+    }
+  }
+
+  if (w.closed) return;
+  const unsub = mgr ? mgr.subscribe((_view, ev) => {
+    if (!w.closed) syncTaskUI(ev);
+  }) : () => {};
+
+  w.addEventListener('unload', () => {
+    if (tickTimer) {
+      w.clearInterval(tickTimer);
+      tickTimer = null;
+    }
+    try { unsub(); } catch {}
+    if (panel === w) panel = null;
+    w.__pgForceClosing = false;
+    if (mgr && mgr.isActive() && !appQuitting) {
+      mgr.markBackground();
+      persistActiveSnapshot();
+    }
+  });
+
+  w.__pgFocusTask = () => {
+    taskCenterMode = true;
+    const t = mgr ? mgr.getTask() : null;
+    if (t && t.status === T?.STATES?.COMPLETED && t.result && matchesCurrentItem(t) && renderedTaskId !== t.id) {
+      applyCompletedPreview(t, true).catch(() => {});
+    } else if (inSettings && (!mgr || !mgr.isActive())) {
+      setMode(false);
+    }
+    syncTaskUI();
+  };
+
+  // Task center action button handlers
+  $('taskBg').onclick = () => {
+    const t = mgr?.getTask();
+    if (!t || !T.isActive(t)) return;
+    mgr.markBackground(t.id);
+    persistActiveSnapshot();
+    closeWindowSafely();
+  };
+
+  $('taskCancel').onclick = () => {
+    const t = mgr?.getTask();
+    if (!t || !T.isActive(t)) return;
+    mgr.cancelTask(t.id, '用户取消任务');
+    clearTaskSnapshot(t.id);
+    syncTaskUI();
+  };
+
+  $('taskPreview').onclick = runLocal(async () => {
+    const t = mgr?.getTask();
+    if (!t || t.status !== T.STATES.COMPLETED || !t.result) return;
+    if (!matchesCurrentItem(t)) {
+      openTaskCenter();
+      return;
+    }
+    await applyCompletedPreview(t, true);
+  });
+
+  $('taskRetry').onclick = () => {
+    const t = mgr?.getTask();
+    if (!t || T.isActive(t)) return;
+    if (!matchesCurrentItem(t)) {
+      status('PaperGuide · 无法重试：原文献条目不可用。', true);
+      return;
+    }
+    if (inSettings) setMode(false);
+    if (t.review !== undefined && $('kind')) {
+      $('kind').value = t.review ? 'review' : 'paper';
+    }
+    if (t.pdfID != null || t.pdfKey) {
+      const idx = files.findIndex(f =>
+        (t.pdfID != null && f.id === t.pdfID) ||
+        (t.pdfKey && f.key === t.pdfKey)
+      );
+      if (idx >= 0) $('pdf').selectedIndex = idx;
+    }
+
+    if (t.action && t.action.startsWith('partial:')) {
+      const mod = t.action.slice('partial:'.length);
+      const baseRec = (currentTaskRun?.taskId === t.id && currentTaskRun.baseRecord)
+        ? currentTaskRun.baseRecord
+        : record;
+      startManagedAction({ taskAction: t.action, moduleName: mod, baseRecord: baseRec });
+      return;
+    }
+    if (t.action === 'relayout') {
+      startManagedAction({ taskAction: 'relayout', fresh: false });
+      return;
+    }
+    if (t.status === T.STATES.INTERRUPTED && t.interruptedInfo?.hasPending) {
+      startManagedAction({
+        taskAction: t.review ? 'review' : 'paper',
+        fresh: false,
+        preferPending: true,
+      });
+      return;
+    }
+    const hasReusableParts = Boolean(
+      (t.interruptedInfo && t.interruptedInfo.reusableParts > 0) ||
+      (t.retryPlan && t.retryPlan.reusableParts > 0)
+    );
+    startManagedAction({
+      taskAction: t.action || (t.review ? 'review' : 'paper'),
+      fresh: t.action === 'fresh',
+      reuseParts: hasReusableParts,
+    });
+  };
+
+  $('taskDismiss').onclick = () => {
+    const t = mgr?.getTask();
+    if (!t || T.isActive(t)) return;
+    mgr.dismissTask(t.id);
+    clearTaskSnapshot(t.id);
+    renderedTaskId = null;
+    syncTaskUI();
+    status('已清除上次任务状态 · 当前空闲。');
+  };
 
   $('preview').addEventListener('click', ev => {
     const link = ev.target.closest?.('a');
@@ -1321,6 +2687,14 @@ async function setup(w, item, picked, action) {
 
   $('back').hidden = !item;
   $('back').onclick = () => {
+    if (!item) {
+      taskCenterMode = true;
+      renderNoItemPlaceholder(mgr?.getTask() || null);
+      setMode(false);
+      syncTaskUI();
+      status('已返回任务状态。未保存的设置不会生效。');
+      return;
+    }
     setMode(false);
     status('已返回预览。未保存的设置不会生效。');
   };
@@ -1350,11 +2724,11 @@ async function setup(w, item, picked, action) {
   $('provider').onchange = () => {
     $('model').value = ({ DeepSeek: 'deepseek-flash', OpenAI: 'gpt-4.1', Gemini: 'gemini-2.5-flash' })[$('provider').value];
   };
-  $('key').onclick = run(async () => {
+  $('key').onclick = runLocal(async () => {
     await editKey(w, $('provider').value);
     status('密钥管理已结束 · 未发出请求。');
   });
-  $('apply').onclick = run(async () => {
+  $('apply').onclick = runLocal(async () => {
     const text = values();
     if (/(sk-[\w-]{12,}|AIza[\w-]{20,}|api[_ -]?key\s*[=:])/i.test(text)) {
       throw Error('规则中疑似包含密钥。请使用设置密钥按钮。');
@@ -1371,43 +2745,49 @@ async function setup(w, item, picked, action) {
     status('设置已保存 · 未联网。');
   });
 
-  $('generate').onclick = run(() => generate(false));
-  $('relayout').onclick = run(async () => {
-    const cfg = config(raw, isReview());
-    if (files.length > 1 && !current() && cfg.full) throw Error('请选择正文 PDF。');
-    const r = await offlineRelayout(w, item, current(), cfg, status);
-    if (w.closed || !r) return;
-    await preview(r, true);
+  $('generate').onclick = () => startManagedAction({
+    taskAction: isReview() ? 'review' : 'paper',
+    fresh: false,
   });
-  $('refresh').onclick = run(async () => {
+  $('relayout').onclick = () => startManagedAction({
+    taskAction: 'relayout',
+    fresh: false,
+  });
+  $('refresh').onclick = () => {
     const scope = $('refreshScope')?.value || 'all';
     if (scope === 'all') {
-      await generate(true);
+      startManagedAction({ taskAction: 'fresh', fresh: true });
       return;
     }
-    const cfg = config(raw, isReview());
-    if (files.length > 1 && !current() && cfg.full) throw Error('请选择正文 PDF。');
-    const r = await analyzePartial(w, item, current(), cfg, scope, record, status);
-    if (w.closed) return;
-    w.focus();
-    if (!r) {
-      status('已取消，未发送。');
-      return;
-    }
-    await preview(r, true);
-  });
-  $('local').onclick = run(() => local(true));
-  $('save').onclick = run(async () => {
-    if (!savable || !html) return;
+    startManagedAction({
+      taskAction: 'partial:' + scope,
+      moduleName: scope,
+      baseRecord: record,
+    });
+  };
+  $('local').onclick = runLocal(() => local(true));
+  $('save').onclick = runLocal(async () => {
+    if (!savable || !html || !item) return;
     if (record?.fingerprint && record.fingerprint !== await targetFile(current())) {
       throw Error('PDF 已变更，请重新生成。');
     }
     const n = await save(item, current(), html);
     savable = false;
+    const t = mgr?.getTask();
+    if (
+      t &&
+      t.status === T?.STATES?.COMPLETED &&
+      matchesCurrentItem(t) &&
+      renderedTaskId === t.id &&
+      record &&
+      record === t.result
+    ) {
+      mgr.markSaved(t.id, n.id);
+    }
     status('已新建子笔记。旧笔记未变。');
     try {
       await Zotero.getMainWindow().ZoteroPane.selectItem(n.id);
-      w.close();
+      closeWindowSafely();
     } catch {
       status('已保存，请在父条目下查看。');
     }
@@ -1415,9 +2795,28 @@ async function setup(w, item, picked, action) {
 
   if (action === 'settings') {
     $('settings').click();
+    syncTaskUI();
     return;
   }
-  $('kind').value = action === 'review' ? 'review' : 'paper';
+
+  const existingTask = mgr ? mgr.getTask() : null;
+  if (!item) {
+    renderNoItemPlaceholder(existingTask);
+    syncTaskUI();
+    status(
+      existingTask
+        ? T.formatStatusSummary(existingTask, Date.now())
+        : '空闲 · 当前无进行中的任务。',
+      Boolean(existingTask && [T?.STATES?.FAILED, T?.STATES?.TIMED_OUT].includes(existingTask.status))
+    );
+    return;
+  }
+
+  $('kind').value = (
+    action === 'review' ||
+    (action === 'task-center' && existingTask?.review)
+  ) ? 'review' : 'paper';
+
   for (const a of files) {
     const opt = d.createElementNS('http://www.w3.org/1999/xhtml', 'option');
     opt.textContent = (a.getField('title') || 'PDF') + ' · ' + a.attachmentFilename;
@@ -1430,8 +2829,32 @@ async function setup(w, item, picked, action) {
   } else if (files.includes(picked)) {
     $('pdf').selectedIndex = files.indexOf(picked);
   }
-  $('pdf').onchange = $('kind').onchange = run(() => local(false));
+  $('pdf').onchange = $('kind').onchange = runLocal(() => local(false));
+
+  if (
+    action === 'task-center' &&
+    existingTask &&
+    existingTask.status === T?.STATES?.COMPLETED &&
+    existingTask.result &&
+    matchesCurrentItem(existingTask)
+  ) {
+    await applyCompletedPreview(existingTask, true);
+    syncTaskUI();
+    return;
+  }
+
   await local(false);
+  if (w.closed) return;
+  syncTaskUI();
+
+  if (action === 'task-center' && existingTask) {
+    status(
+      T.formatStatusSummary(existingTask, Date.now()),
+      [T?.STATES?.FAILED, T?.STATES?.TIMED_OUT].includes(existingTask.status)
+    );
+    return;
+  }
+
   if (files.length > 1 && !current()) {
     status('检测到多个 PDF，请在上方选择正文，避免选到补充材料。');
   } else if (action === 'relayout') {

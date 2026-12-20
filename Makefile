@@ -7,6 +7,7 @@ test:
 	node --check src/lib/prompts.js
 	node --check src/lib/parse.js
 	node --check src/lib/render.js
+	node --check src/lib/tasks.js
 	node --check tests/trial.js
 	node tests/verify.cjs
 	node tests/response-test.cjs
@@ -14,6 +15,7 @@ test:
 	node tests/math-test.cjs
 	node tests/prompts-parse-test.cjs
 	node tests/render-test.cjs
+	node tests/tasks-test.cjs
 	node tests/workflow-test.cjs
 
 build: test
