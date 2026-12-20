@@ -1,4 +1,4 @@
-.PHONY: test build
+.PHONY: test build clean
 test:
 	node --check src/bootstrap.js
 	node --check tests/trial.js
@@ -7,3 +7,6 @@ test:
 
 build: test
 	python3 scripts/build.py
+
+clean:
+	rm -f dist/PaperGuide-*-dev.xpi
