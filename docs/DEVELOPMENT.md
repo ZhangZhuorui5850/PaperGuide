@@ -42,7 +42,7 @@ python3 scripts/testprofile.py "/path/to/raissi-2019.pdf"
 /Applications/Zotero.app/Contents/MacOS/zotero -no-remote -profile "/path/printed/by/first/command/profile"
 ```
 
-第二条的 profile 参数替换成第一条输出的完整路径。脚本会复制 PDF 到 .local/trial-*/，在新配置中注入 tests/trial.js。测试检查数据目录，使用模拟传输，不要求真实 Key。脚本会在隔离库新增测试条目和笔记，不能用来验证真实服务。查看同级 status 文件，预期 calls 1、anchors [5,7,5,6,5,10,15,null]、两次写入三项布尔检查均为 true、最后 done。脚本固定使用 22 页基准，换样本需调整断言。关闭实例后按需清理该测试目录。
+第二条的 profile 参数替换成第一条输出的完整路径。脚本会复制 PDF 到 .local/trial-*/，在新配置中注入 tests/trial.js。测试检查数据目录，使用模拟传输，不要求真实 Key。脚本会在隔离库新增测试条目和笔记，不能用来验证真实服务。查看同级 status 文件，预期 anchors [5,7,3,[5,6],5,10,15,null]、calls 1、relayout 1 true，两种笔记均通过正文、公式、链接与原生图片附件检查，最后出现 done。请用 Journal of Computational Physics 378 (2019) 686–707 的 22 页期刊版。同为 22 页的 Part I 预印本页码不同。裁片使用固定测试坐标，仅验证保存流程。关闭实例后按需清理该测试目录。
 
 ## 发布前
 

@@ -44,7 +44,7 @@ async function trial() {
   d.getElementById('apply').click();
   await Zotero.Promise.delay(350);
   await report(d.getElementById('status').textContent);
-  const cfg = config(defaults, false);
+  const cfg = config(defaults.replace('嵌入关键原图=关闭', '嵌入关键原图=开启'), false);
   let calls = 0;
   async function mock(c, k, sys, content, u) {
     calls++;
@@ -68,7 +68,7 @@ async function trial() {
         { label: '4.1 节', page: 8, anchor: '4.1. Continuous time models', why: '测试定位' }
       ],
       visuals: [
-        { kind: 'equation', label: '式 (3)–(4)', anchor: '(3)–(4)', page: 12, why: 'Burgers 方程 $\\frac{\\partial u}{\\partial t} + u\\frac{\\partial u}{\\partial x} = 0$ 与损失 MSE_u', reading: '核对第 3 页方程与 MSE_u 构成' },
+        { kind: 'equation', bbox: [0.1, 0.2, 0.9, 0.45], label: '式 (3)–(4)', anchor: '(3)–(4)', page: 12, why: 'Burgers 方程 $\\frac{\\partial u}{\\partial t} + u\\frac{\\partial u}{\\partial x} = 0$ 与损失 MSE_u', reading: '核对第 3 页方程与 MSE_u 构成' },
         { kind: 'equation', label: '式 (7)–(10)', anchor: '(7)–(10)', page: 12, why: '隐式 Runge-Kutta 离散时间格式，跨页核对', reading: '覆盖第 5 页与第 6 页离散方程' },
         { kind: 'figure', label: 'Fig. 1. Schrodinger equation', anchor: 'Fig. 1. Schrodinger equation', page: 12, why: '回到原文' },
         { kind: 'figure', label: 'Fig. 4. Navier–Stokes equation', anchor: 'Fig. 4. Navier–Stokes equation', page: 12, why: '回到原文' },
@@ -106,12 +106,17 @@ async function trial() {
   if (!r3?.result) throw Error('offlineRelayout returned empty result');
   if (calls !== 1) throw Error('offlineRelayout made network call: calls=' + calls);
   await report('relayout ' + calls + ' ' + Boolean(r3.offlineRelayout) + ' ' + JSON.stringify(r3.result.visuals.map(summarizeAnchor)));
+  let noteID;
   for (const review of [false, true]) {
     const text = await render(item, pdf, review, r3, cfg.settings);
     const note = await save(item, pdf, text);
+    noteID = note.id;
     const restored = await Zotero.Items.getAsync(note.id);
     const html = restored.getNote();
+    const key = html.match(/data-attachment-key="([A-Z0-9]{8})"/)?.[1];
+    const image = key && await Zotero.Items.getByLibraryAndKeyAsync(item.libraryID, key);
     const checks = {
+      image: image?.parentID === note.id && await image.fileExists(),
       schema9: html.includes('data-schema-version="9"'),
       math: html.includes('<span class="math">'),
       mse: html.includes('MSE<sub>u</sub>'),
@@ -137,6 +142,19 @@ async function trial() {
     const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([k]) => k);
     if (failed.length) throw Error('note assertions failed (' + review + '): ' + failed.join(','));
   }
-  await report('done');
   panel.close();
+  await win.ZoteroPane.selectItem(noteID);
+  for (let i = 0; i < 60; i++) {
+    for (const editor of win.document.querySelectorAll('note-editor')) {
+      const doc = editor._iframe?.contentDocument;
+      const math = doc?.querySelectorAll('.katex').length;
+      const img = doc?.querySelector('.ProseMirror img');
+      if (math && img?.naturalWidth) {
+        await report('editor math=' + math + ' image=' + img.naturalWidth + 'x' + img.naturalHeight);
+        return report('done');
+      }
+    }
+    await Zotero.Promise.delay(200);
+  }
+  throw Error('Editor failed to display math or embedded image');
 }
