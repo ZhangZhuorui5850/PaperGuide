@@ -1,0 +1,12 @@
+/archive/
+/dist/
+/.local/
+.env*
+*.xpi
+*.pdf
+.DS_Store
+__pycache__/
+node_modules/
+settings.json
+*.pending
+*.part

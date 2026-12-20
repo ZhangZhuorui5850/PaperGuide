@@ -1,0 +1,6 @@
+{
+ "manifest_version":2,"name":"PaperGuide","version":"0.1.0",
+ "description":"论文与综述 · 全文图文导读、双语笔记和本地预览",
+ "author":"PaperGuide · Personal Edition",
+ "applications":{"zotero":{"id":"paperguide@local.zotero","update_url":"https://paperguide.invalid/updates.json","strict_min_version":"10.0","strict_max_version":"10.*"}}
+}
