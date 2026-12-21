@@ -23,12 +23,13 @@ a{color:#086a94}
 hr{border:0;border-bottom:1px solid #dce5e3}
 #preview{background:white;box-shadow:0 2px 9px #173d3812;padding:22px;border-radius:10px;overflow-wrap:break-word;font-size:15px}
 #preview p{margin:6px 0}
+#preview li{margin:4px 0}
 #preview blockquote{margin:10px 0;border-left:3px solid #b7a4da;padding:3px 12px}
 #preview img{max-width:100%;height:auto;border-radius:4px}
 #preview table{width:100%;border-collapse:collapse;margin:6px 0;table-layout:auto}
 #preview pre.math{background:#f7f9fa;border:1px solid #dbe4e2;border-radius:6px;padding:8px 10px;overflow-x:auto;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 #preview span.math{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;background:#f4f7f8;padding:0 3px;border-radius:3px}
-#preview pre.math.pg-katex-rendered{background:#f8fbfa;padding:6px 12px;font-family:inherit;font-size:inherit}
+#preview pre.math.pg-katex-rendered{background:#f8fbfa;padding:6px 12px;margin:8px 0;font-family:inherit;font-size:inherit}
 #preview pre.math.pg-katex-rendered .katex-display{margin:.35em 0}
 #preview span.math.pg-katex-rendered{background:transparent;padding:0;font-family:inherit;font-size:inherit}
 #preview .pg-math-fallback{font-family:inherit}
@@ -155,8 +156,8 @@ label{font-weight:600}
   <section id="rules" hidden="hidden">
     <div id="prefs">
       <div id="migrationBanner" hidden="hidden">
-        <span>检测到旧版提示词（v1）。v2 升级了直观机制、自适应结构概览、公式/图表分离读法、附录反例核查与可选原图裁片，升级不会改动你的服务、模型与开关。</span>
-        <button id="migratePrompts">升级提示词到 v2（保留服务与开关）</button>
+        <span id="migrationBannerText">检测到旧版提示词。升级不会改动你的服务、模型、密钥与开关。</span>
+        <button id="migratePrompts">升级提示词到最新版（保留服务与开关）</button>
       </div>
       <label>API 服务　</label>
       <select id="provider">
@@ -168,7 +169,7 @@ label{font-weight:600}
       <button id="key">设置密钥</button>
       <p><small>使用官方 API，订阅不自动抵扣。模型需支持图像及 JSON。DeepSeek 可沿用原模板凭据，另设密钥仅供本插件使用。OpenAI 和 Gemini 为实验接入。温度和思考模式仅用于 DeepSeek。</small></p>
       <label for="config">共用设置与提示词</label>
-      <p><small>阅读范围可选“全文图文”或“仅摘要”；论文结构可选“自动”、“理论”、“数值计算”、“机器学习”、“实验实证”、“综述”或“跨学科”；嵌入关键原图、本地缓存、任务历史及其他开关填“开启”或“关闭”；历史保留条数默认 30（1–200，保留 30 天）。请保留方括号分区，切勿填写密钥。复制此处文字可迁移规则。</small></p>
+      <p><small>阅读范围可选“全文图文”或“仅摘要”；论文结构可选“自动”、“理论”、“数值计算”、“机器学习”、“实验实证”、“综述”或“跨学科”；手写区模板可选“精简”或“完整”；嵌入关键原图、本地缓存、任务历史及其他开关填“开启”或“关闭”；历史保留条数默认 30（1–200，保留 30 天）。请保留方括号分区，切勿填写密钥。复制此处文字可迁移规则。</small></p>
       <textarea spellcheck="false" id="config"></textarea>
     </div>
   </section>

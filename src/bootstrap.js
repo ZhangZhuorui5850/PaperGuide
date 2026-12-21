@@ -2009,7 +2009,7 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
               { type: 'image_url', image_url: { url, ...(provider === 'Gemini' ? {} : { detail: 'high' }) } }
             );
           }
-          const batchSys = M().prompts.safe + '\n本批只提取每页的关键图、表、公式、定量数值、反例及原文短引/坐标框，返回 {"notes":[{"page":1,"evidence":"..."}]}，每页一项。';
+          const batchSys = M().prompts.safe + '\n本批只提取每页的关键图、表、公式、定量数值、反例及原文短引/坐标框（核心公式须保留原文公式编号与完整 LaTeX 表达式），返回 {"notes":[{"page":1,"evidence":"..."}]}，每页一项。';
           const resp = await ask(batchSys, blocks);
           live();
           if (!validBatch(resp?.notes, a, b)) {
@@ -2256,7 +2256,7 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request, ta
           blocks.push({ type: 'text', text: '论文资料结束。现在生成完整中文阅读导引。' + M().prompts.shape });
           raw = await ask(instructions, blocks);
         } else {
-          const batchSys = M().prompts.safe + '\n' + prompt + '\n本批只返回 {"notes":[{"page":1,"evidence":"本页章节、图表、公式、论据、反例和术语。保留用于定位的原文短引，含摘要的页面保留完整摘要。"}]}，每页一项。';
+          const batchSys = M().prompts.safe + '\n' + prompt + '\n本批只返回 {"notes":[{"page":1,"evidence":"本页章节、图表、公式、论据、反例和术语。核心公式须保留原文公式编号与完整 LaTeX 表达式；保留用于定位的原文短引，含摘要的页面保留完整摘要。"}]}，每页一项。';
           const response = await ask(batchSys, blocks);
           live();
           if (!validBatch(response?.notes, a, b)) {
@@ -2956,9 +2956,32 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     $('main').scrollTop = 0;
   };
 
+  const getPromptVersionFromText = text => {
+    try {
+      return config(text, false).promptVersion || 1;
+    } catch {
+      const m = String(text || '').match(/^\s*提示词版本\s*=\s*(\d+)\s*$/m);
+      return m ? Number(m[1]) || 1 : 1;
+    }
+  };
   const refreshMigrationBanner = text => {
     const banner = $('migrationBanner');
-    if (banner) banner.hidden = !M().prompts.needsPromptMigration(text);
+    if (!banner) return;
+    const needs = M().prompts.needsPromptMigration(text);
+    banner.hidden = !needs;
+    if (!needs) return;
+    const curVer = getPromptVersionFromText(text);
+    const targetVer = M().prompts.PROMPT_VERSION || 2;
+    const bannerText = $('migrationBannerText');
+    if (bannerText) {
+      bannerText.textContent =
+        '检测到旧版提示词（v' + curVer + '）。v' + targetVer +
+        ' 升级了核心公式精讲与块级本体、跨学科判断、跨区块去重与学术翻译规范，升级不会改动你的服务、模型、密钥与开关。';
+    }
+    const migrateBtn = $('migratePrompts');
+    if (migrateBtn) {
+      migrateBtn.textContent = '升级提示词到 v' + targetVer + '（保留服务与开关）';
+    }
   };
   const fill = text => {
     const cfg = config(text, false);
@@ -3654,7 +3677,8 @@ async function setup(w, item, picked, action, setupOpts = {}) {
         const migrated = M().prompts.migratePromptDefaults(values());
         fill(migrated);
         refreshMigrationBanner(migrated);
-        status('已将默认提示词升级到 v2（保留服务、模型与开关），请点击“保存设置”生效。');
+        const targetVer = M().prompts.PROMPT_VERSION || 2;
+        status('已将默认提示词升级到 v' + targetVer + '（保留服务、模型、密钥与开关），请点击“保存设置”生效。');
       } catch (e) {
         status('PaperGuide · ' + String(e.message || '升级失败').slice(0, 240), true);
       }

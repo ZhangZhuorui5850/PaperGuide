@@ -122,7 +122,32 @@
       '通用': 'general',
       '自动': 'general',
     };
-    return Object.hasOwn(map, v) ? map[v] : 'general';
+    if (Object.hasOwn(map, v)) return map[v];
+
+    // Compound or parenthetical interdisciplinary annotations (e.g. "numerical + ml", "数值计算 + 机器学习")
+    if (/(?:interdisciplinary|cross-disciplinary|multidisciplinary|跨学科|交叉学科)/i.test(v)) {
+      return 'interdisciplinary';
+    }
+
+    const stripped = v.replace(/[（(][^）)]*[）)]/g, ' ').trim();
+    const rawParts = [
+      ...v.split(/[+/、&|｜,，;；()（）]+/),
+      ...stripped.split(/[+/、&|｜,，;；]+|\s+(?:and|with|与|和|及)\s+/i),
+    ]
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    const matchedKeys = new Set();
+    for (const part of rawParts) {
+      if (Object.hasOwn(map, part)) {
+        const k = map[part];
+        if (k === 'interdisciplinary') return 'interdisciplinary';
+        if (k !== 'general') matchedKeys.add(k);
+      }
+    }
+    if (matchedKeys.size >= 2) return 'interdisciplinary';
+    if (Object.hasOwn(map, stripped)) return map[stripped];
+    return 'general';
   }
 
   function normalizeVisualKind(rawKind, label, anchor) {
@@ -343,6 +368,7 @@
       .map(x => {
         const label = words(pick(x, 'label|title|name|section|figure|equation|reference|object|标题|名称|章节|编号'));
         const anchor = words(pick(x, 'anchor|quote|excerpt|原文|锚点'));
+        const formula = words(pick(x, 'formula|latex|math|expression|核心公式|公式本体'));
         const reading = words(pick(x, 'reading|how_to_read|variables|读法|读图方式|变量说明'));
         const numbers = words(pick(x, 'numbers|data|metrics|conditions|关键数据|数值|实验条件'));
         const supports = words(pick(x, 'supports|claim|conclusion|boundary|支持结论|结论与边界'));
@@ -356,6 +382,7 @@
           label: label || '图表公式',
           why,
           anchor,
+          formula,
           reading,
           numbers,
           supports,
@@ -441,46 +468,193 @@
     return hit / total;
   }
 
+  const DEDUPE_OVERLAP_THRESHOLD = 0.55;
+  const DANGLING_LEAD_RE =
+    /^\s*(?:(?:这(?:些|样|一|种|个|里|点|表明|说明|有助|反映|提示|意味|显示|正是|也是|可以|能|会|将|使得|导致)|它|该|其|上述|前者|后者|由此|因此|因而|所以|从而|进而|并且|而且|同时|此外|另外|然而|但是|不过|换言之|也就是说|相应地|可见|综上)|(?:this|these|that|those|it|such|thus|therefore|hence|however|moreover)\b)/i;
+  const ROUTE_GUIDE_WORD_RE = /核对|关注|对比|查看|先看|检验|理解|判断/;
+
+  function hasClosingInlineDollar(text, startIdx) {
+    for (let j = startIdx + 1; j < text.length; j++) {
+      if (text[j] === '\n' || text[j] === '\r') return false;
+      if (text[j] === '\\') {
+        j++;
+        continue;
+      }
+      if (text[j] === '$' && text[j + 1] !== '$') {
+        return j > startIdx + 1;
+      }
+    }
+    return false;
+  }
+
+  function splitSentencesSafe(text) {
+    const s = String(text || '');
+    const out = [];
+    let buf = '';
+    let inDisplay = false;
+    let inInline = false;
+    let inParenMath = false;
+    let inBracketMath = false;
+    let parenDepth = 0;
+
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+
+      if (ch === '\\') {
+        const next = i + 1 < s.length ? s[i + 1] : '';
+        if (!inDisplay && !inInline) {
+          if (next === '(') inParenMath = true;
+          else if (next === ')') inParenMath = false;
+          else if (next === '[') inBracketMath = true;
+          else if (next === ']') inBracketMath = false;
+        }
+        buf += next ? ch + next : ch;
+        if (next) i++;
+        continue;
+      }
+
+      if (ch === '$' && s[i + 1] === '$' && !inInline && !inParenMath && !inBracketMath) {
+        inDisplay = !inDisplay;
+        buf += '$$';
+        i++;
+        continue;
+      }
+
+      if (ch === '$' && !inDisplay && !inParenMath && !inBracketMath) {
+        if (inInline) {
+          inInline = false;
+        } else if (hasClosingInlineDollar(s, i)) {
+          inInline = true;
+        }
+        buf += ch;
+        continue;
+      }
+
+      const inMath = inDisplay || inInline || inParenMath || inBracketMath;
+      if (!inMath) {
+        if (ch === '(' || ch === '（') {
+          parenDepth++;
+        } else if ((ch === ')' || ch === '）') && parenDepth > 0) {
+          parenDepth--;
+        } else if (parenDepth === 0 && /[。！？；;\n]/.test(ch)) {
+          const piece = buf.trim();
+          if (piece) out.push(piece);
+          buf = '';
+          continue;
+        }
+      }
+
+      buf += ch;
+    }
+
+    const tail = buf.trim();
+    if (tail) out.push(tail);
+    return out;
+  }
+
+  function maxFieldOverlap(text, targets) {
+    let best = 0;
+    for (const target of targets) {
+      const r = overlapRatio(text, target);
+      if (r > best) best = r;
+    }
+    return best;
+  }
+
+  function repairExistingRefWhy(why) {
+    const trimmed = String(why || '').trim();
+    if (!trimmed.includes('见下方图表公式详析')) return null;
+    if (trimmed === '见下方图表公式详析') return trimmed;
+    if (DANGLING_LEAD_RE.test(trimmed) && /[（(]见下方图表公式详析[）)]\s*$/.test(trimmed)) {
+      const body = trimmed.replace(/[（(]见下方图表公式详析[）)]\s*$/, '').trim();
+      const sents = splitSentencesSafe(body);
+      while (sents.length > 0 && DANGLING_LEAD_RE.test(sents[0])) {
+        sents.shift();
+      }
+      return sents.length ? sents.join('；') + '（见下方图表公式详析）' : '见下方图表公式详析';
+    }
+    return trimmed;
+  }
+
   function dedupeRouteAndVisuals(r) {
     if (!r || typeof r !== 'object') return r;
     const routes = Array.isArray(r.route) ? r.route : [];
     const visuals = Array.isArray(r.visuals) ? r.visuals : [];
-    if (!routes.length || !visuals.length) return r;
+    if (!routes.length) return r;
 
     const visualMap = new Map();
     for (const v of visuals) {
       const key = canonicalAnchorKey(v && v.anchor);
       if (!key) continue;
-      const body = [v.why, v.reading, v.numbers, v.supports].filter(str).join(' ');
-      visualMap.set(key, (visualMap.get(key) ? visualMap.get(key) + ' ' : '') + body);
+      const targets = visualMap.get(key) || [];
+      if (str(v.why)) targets.push(v.why);
+      if (str(v.reading)) targets.push(v.reading);
+      if (str(v.numbers)) targets.push(v.numbers);
+      if (str(v.supports)) targets.push(v.supports);
+      if (str(v.why) && str(v.numbers)) targets.push(v.why + ' ' + v.numbers);
+      if (targets.length) visualMap.set(key, targets);
     }
-
-    if (!visualMap.size) return r;
 
     const nextRoute = routes.map(item => {
       if (!item || typeof item !== 'object') return item;
+
+      // Idempotency & repair for already-processed or legacy broken half-sentences
+      const repaired = repairExistingRefWhy(item.why);
+      if (repaired !== null) {
+        return repaired === item.why ? item : { ...item, why: repaired };
+      }
+
       const key = canonicalAnchorKey(item.anchor);
       if (!key || !visualMap.has(key)) return item;
 
-      const vText = visualMap.get(key);
-      const ratio = overlapRatio(item.why, vText);
+      const targets = visualMap.get(key);
+      const ratio = maxFieldOverlap(item.why, targets);
       const compactLen = compactForOverlap(item.why).length;
 
-      if (compactLen < 12 || ratio < 0.45) return item;
+      if (compactLen < 12) return item;
 
-      const sentences = String(item.why)
-        .split(/[。！？；;\n]+/)
-        .map(s => s.trim())
-        .filter(Boolean);
-
-      const unique = sentences.filter(s => {
-        const len = compactForOverlap(s).length;
-        if (len < 4) return false;
-        return overlapRatio(s, vText) < 0.45;
+      const sentences = splitSentencesSafe(item.why);
+      const annotated = sentences.map((text, index) => {
+        const len = compactForOverlap(text).length;
+        const overlap = maxFieldOverlap(text, targets);
+        return {
+          text,
+          index,
+          len,
+          overlap,
+          keep: len >= 4 && overlap < DEDUPE_OVERLAP_THRESHOLD,
+        };
       });
 
-      const shortened = unique.length
-        ? unique.join('；') + '（见下方图表公式详析）'
+      const hasDuplicateSentence = annotated.some(
+        x => x.len >= 12 && x.overlap >= DEDUPE_OVERLAP_THRESHOLD
+      );
+      if (ratio < DEDUPE_OVERLAP_THRESHOLD && !hasDuplicateSentence) return item;
+
+      const kept = annotated.filter(x => x.keep);
+
+      // Guard against leaving a dangling anaphoric lead after deleting preceding sentences
+      while (kept.length > 0 && kept[0].index > 0 && DANGLING_LEAD_RE.test(kept[0].text)) {
+        const prev = annotated[kept[0].index - 1];
+        if (
+          prev &&
+          prev.overlap < 0.75 &&
+          ROUTE_GUIDE_WORD_RE.test(prev.text) &&
+          (prev.index === 0 || !DANGLING_LEAD_RE.test(prev.text))
+        ) {
+          kept.unshift(prev);
+          break;
+        }
+        kept.shift();
+      }
+
+      // If all sentences were preserved (e.g. restored via guard), keep original item untouched
+      if (kept.length === annotated.length && annotated.length > 0) {
+        return item;
+      }
+
+      const shortened = kept.length
+        ? kept.map(x => x.text).join('；') + '（见下方图表公式详析）'
         : '见下方图表公式详析';
 
       return { ...item, why: shortened };
@@ -581,7 +755,7 @@
       if (str(parsed.limits)) {
         next.limits = parsed.limits;
       }
-      return next;
+      return dedupeRouteAndVisuals(next);
     }
 
     // moduleName === 'guide'
@@ -622,7 +796,7 @@
       next.limits = parsed.limits;
     }
 
-    return next;
+    return dedupeRouteAndVisuals(next);
   }
 
   function upgradeAnchorList(items, isVisual) {
@@ -653,6 +827,7 @@
           return {
             ...base,
             kind: normalizeVisualKind(item.kind, base.label, base.anchor),
+            formula: str(item.formula) ? item.formula.trim() : '',
             reading: str(item.reading) ? item.reading.trim() : '',
             numbers: str(item.numbers) ? item.numbers.trim() : '',
             supports: str(item.supports) ? item.supports.trim() : '',
@@ -681,7 +856,7 @@
       const visuals = upgradeAnchorList(r.visuals, true);
       const papers = upgradeAnchorList(r.papers, false);
 
-      cloned.result = {
+      cloned.result = dedupeRouteAndVisuals({
         ...r,
         paperType: normalizePaperType(r.paperType) || 'general',
         title: str(r.title) ? r.title.trim() : '',
@@ -700,7 +875,7 @@
         papers,
         questions: Array.isArray(r.questions) ? r.questions.filter(str).map(s => s.trim()) : [],
         limits: normalizeLimits(r.limits),
-      };
+      });
     }
 
     return cloned;
@@ -713,6 +888,7 @@
     pick,
     words,
     list,
+    normalizePaperType,
     normalizeBbox,
     normalizeStructure,
     normalize,
