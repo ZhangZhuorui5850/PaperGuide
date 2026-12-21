@@ -380,6 +380,9 @@
       : 0;
 
     if (isActive(task)) {
+      if (task.status === STATES.CONFIRMING) {
+        return '待确认发送：' + title + queueSuffix;
+      }
       if (task.phase === PHASES.REQUEST && task.requestProgress) {
         const cur = Math.max(1, toNonNegInt(task.requestProgress.current, 1));
         const tot = Math.max(cur, toNonNegInt(task.requestProgress.total, cur));

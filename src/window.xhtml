@@ -55,6 +55,11 @@ hr{border:0;border-bottom:1px solid #dce5e3}
 #taskBar.state-warn #taskDetail{color:#6d470d}
 #taskBtns{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
 #taskBtns button{padding:4px 10px;font-size:13px}
+#confirmBox{margin-top:4px;padding:10px 12px;background:#fff9ea;border:1px solid #e2c275;border-radius:8px;display:flex;flex-direction:column;gap:8px;color:#4a3509}
+#confirmTitle{font-size:13px;font-weight:700;color:#5c3f05}
+#confirmBody{font-size:13px;line-height:1.55;white-space:pre-line;overflow-wrap:anywhere;max-height:200px;overflow:auto}
+#confirmBtns{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#confirmBtns button{padding:5px 12px;font-size:13px}
 #queueBox{margin-top:4px;padding-top:8px;border-top:1px dashed #c8dad6;display:flex;flex-direction:column;gap:5px}
 #queueHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:600;color:#274f4c}
 #queueTitle{margin-right:auto}
@@ -120,6 +125,14 @@ label{font-weight:600}
     <button id="taskPreview" class="go" hidden="hidden">查看结果预览</button>
     <button id="taskRetry" class="go" hidden="hidden">重试（先看范围）</button>
     <button id="taskDismiss" hidden="hidden">清除状态</button>
+  </div>
+  <div id="confirmBox" hidden="hidden" role="region" aria-label="发送确认">
+    <div id="confirmTitle">PaperGuide · 确认发送</div>
+    <div id="confirmBody"></div>
+    <div id="confirmBtns">
+      <button id="confirmOk" class="go">确认发送</button>
+      <button id="confirmCancel">取消（不发送）</button>
+    </div>
   </div>
   <div id="queueBox" hidden="hidden">
     <div id="queueHead">
