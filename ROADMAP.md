@@ -57,6 +57,6 @@
 ## 阶段 5 · P3 · 方案评估与公开分发准备（[PG-003](docs/PG-003-provider-and-distribution.md)）
 
 - [x] 完成多接入路径（官方直连 API / 订阅桥接 / 本机模型 / 自建服务器）的决策矩阵与真实 API 质量复核检查表（[PG-003](docs/PG-003-provider-and-distribution.md)）；实测跨模型对比待单独授权样本与预算后再执行。
-- [x] 完成公开分发基础准备：[隐私说明](PRIVACY.md)、[更新清单模板](docs/updates.json.example)、Zotero 10 兼容边界盘点与全新空白 Profile 干净安装真实发布包验证（`0.3.0` 激活无报错）；正式公开与开源许可拍板留待后续明确决定。
+- [x] 完成公开分发基础准备：[MIT 开源协议](LICENSE)、[隐私说明](PRIVACY.md)、[更新清单模板](docs/updates.json.example)、Zotero 10 兼容边界盘点与全新空白 Profile 干净安装真实发布包验证（`0.3.0` 激活无报错）；仓库已公开。
 
 只在有证据说明新能力改善阅读工作流时推进。当前不引入聊天主界面、强制用户画像或必需的远端服务。

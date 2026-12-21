@@ -93,7 +93,7 @@
 
 公开分发前须完成并记录以下全部验收项：
 
-- [ ] **来源与许可**：根目录新增明确的开源 `LICENSE` 文件；`README.md` 与发行说明补充 PaperNote 视觉风格致谢与独立实现边界；确认发行包严格为 9 文件白名单且不含任何私有目录或个人数据。
+- [x] **来源与许可**：根目录已新增 [MIT License](../LICENSE)；[README.md](../README.md) 已补充 PaperNote 视觉风格致谢与独立实现边界；构建脚本按 9 文件白名单打包且不含私有目录或个人数据。
 - [ ] **仓库与元数据清洁**：若公开源码仓库，确认 Git 历史及全部文档无个人敏感路径、密钥、测试论文或未脱敏缓存；核对 `src/manifest.json` 的 `author`、插件 `id` 与正式 `update_url`。
 - [ ] **更新链路验证**：按 [updates.json.example](updates.json.example) 生成正式 `updates.json`，实测从旧版本通过 Zotero 插件管理器检查更新、校验 `sha256` 并就地升级到新版本，同时验证哈希不匹配时被 Zotero 拒绝安装。
 - [ ] **隐私边界一致性复核**：逐条核对 [PRIVACY.md](../PRIVACY.md) 与代码实现一致（仅本地留存项、发送前确认弹窗、`annotationMode: 0`、群组库与保密标签拦截、`active-task.json` / `history.json` 白名单脱敏与一键清除）。
@@ -125,3 +125,4 @@
 | 日期 | 状态 | 依据与决定 |
 | --- | --- | --- |
 | 2026-12-20 | 评估中（阶段 5 · P3） | 登记 PG-003，基于 `0.3.0` 基线完成 4 类模型接入架构客观对比、8 项真实 API 质量复核检查表与公开分发准入清单；同步建立 [PRIVACY.md](../PRIVACY.md) 与 [updates.json.example](updates.json.example)。当前保持个人私有版定位，未发起付费 API 测试，未启用公开自动更新。 |
+| 2026-12-21 | 仓库已公开（MIT） | 用户已将 GitHub 仓库设为公开，选定并新增根目录 [MIT License](../LICENSE)，同步在 [README.md](../README.md) 补充致谢与独立实现说明。自动更新仍暂未启用，待正式发布首个公开 Release 时按需启用。 |

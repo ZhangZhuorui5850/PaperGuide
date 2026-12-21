@@ -29,12 +29,15 @@ make build
 
 用 `make clean` 只清理开发包，保留正式版本和私人备份。构建生成 dist/PaperGuide-版本号-dev.xpi，不安装、不请求模型、不写日常库。源码以 src/ 为准。v0.1.0 和 v0.1.1 是迁移时补录的发布源码快照，开发工具与文档在 main 上。
 
-**仅本机保留** archive/ 里的私人历史备份包和旧模板设置，以及 dist/ 安装包和 .local/ 测试数据。这些内容不随 Git 克隆。不要把整个目录打包公开。公开分发前需核对 PaperNote 衍生模板授权、署名及隐私信息。目前未启用插件自动更新。
+**仅本机保留** archive/ 里的私人历史备份包和旧模板设置，以及 dist/ 安装包和 .local/ 测试数据。这些内容已通过 `.gitignore` 排除，不随 Git 仓库分发。目前未启用插件自动更新（示例模板见 [updates.json.example](docs/updates.json.example)）。
 
+## 开源许可与致谢
+
+本项目采用 [MIT License](LICENSE) 开源发布。全部活动源码（`src/` 9 文件）均为独立编写的 Zotero 10 原生插件，零第三方运行依赖；笔记区块的视觉分区灵感源自社区 Better Notes / PaperNote 衍生风格，特此致谢。
 
 ## 持续开发
 
-[GitHub 私有仓库](https://github.com/ZhangZhuorui5850/PaperGuide) · [持续集成](https://github.com/ZhangZhuorui5850/PaperGuide/actions) · [问题跟踪](https://github.com/ZhangZhuorui5850/PaperGuide/issues)
+[GitHub 仓库](https://github.com/ZhangZhuorui5850/PaperGuide) · [持续集成](https://github.com/ZhangZhuorui5850/PaperGuide/actions) · [问题跟踪](https://github.com/ZhangZhuorui5850/PaperGuide/issues)
 
 以 main 为基线，按路线图拆分小任务。建议在独立分支提交，通过拉取请求合并。推送 main 或向 main 提交拉取请求时，GitHub Actions 执行离线测试和 XPI 内容校验。流程不需要模型密钥，不会自动发布或安装插件。真实 Zotero 界面与模型质量仍需单独验证。
 
