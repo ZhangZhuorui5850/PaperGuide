@@ -31,7 +31,7 @@ runTest('loads cleanly in vm sandbox exposing globalThis.PG_Prompts and PG_Parse
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/lib/prompts.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/lib/parse.js'), 'utf8'), sandbox);
-  assert.equal(sandbox.PG_Prompts.PROMPT_VERSION, 2);
+  assert.equal(sandbox.PG_Prompts.PROMPT_VERSION, 3);
   assert.equal(sandbox.PG_Parse.CACHE_VERSION, 2);
   assert.equal(typeof sandbox.PG_Prompts.config, 'function');
   assert.equal(typeof sandbox.PG_Parse.clean, 'function');
@@ -68,8 +68,8 @@ const V1_DEFAULTS = `[设置]
 旧版图表提示词内容
 `;
 
-runTest('config() parses v2 defaults for both paper and review modes', () => {
-  assert.equal(Prompts.PROMPT_VERSION, 2);
+runTest('config() parses v3 defaults for both paper and review modes', () => {
+  assert.equal(Prompts.PROMPT_VERSION, 3);
   assert.deepEqual(Prompts.PAPER_TYPES, ['自动', '通用', '理论', '数值计算', '机器学习', '实验实证', '综述', '跨学科']);
   assert.equal(Prompts.providers.DeepSeek, 'https://api.deepseek.com/chat/completions');
   assert.equal(Prompts.providers.OpenAI, 'https://api.openai.com/v1/chat/completions');
@@ -84,7 +84,9 @@ runTest('config() parses v2 defaults for both paper and review modes', () => {
   assert.equal(paperCfg.cache, true);
   assert.equal(paperCfg.paperType, 'auto');
   assert.equal(paperCfg.embedCrops, false);
-  assert.equal(paperCfg.promptVersion, 2);
+  assert.equal(paperCfg.handsMode, 'compact');
+  assert.equal(paperCfg.settings['手写区模板'], '精简');
+  assert.equal(paperCfg.promptVersion, 3);
   assert.equal(paperCfg.historyEnabled, true);
   assert.equal(paperCfg.historyLimit, 30);
   assert.equal(paperCfg.historyRetentionDays, 30);
@@ -93,13 +95,26 @@ runTest('config() parses v2 defaults for both paper and review modes', () => {
   assert.equal(Prompts.DEFAULT_HISTORY_LIMIT, 30);
   assert.equal(Prompts.DEFAULT_HISTORY_RETENTION_DAYS, 30);
   assert.match(paperCfg.prompt, /直观机制/);
+  assert.match(paperCfg.prompt, /决定方法成败的关键前提/);
   assert.match(paperCfg.prompt, /作者主张/);
   assert.match(paperCfg.prompt, /标准 LaTeX/);
   assert.match(paperCfg.prompt, /\$\.\.\.\$/);
   assert.match(paperCfg.prompt, /\$\$\.\.\.\$\$/);
+  assert.match(paperCfg.prompt, /至少 1 至 2 项 equation 或 derivation/);
+  assert.match(paperCfg.prompt, /formula/);
+  assert.match(paperCfg.prompt, /支持作者关于/);
+  assert.match(paperCfg.prompt, /中文术语（English Term, ABBR）/);
   assert.match(Prompts.safe, /标准 LaTeX/);
   assert.match(Prompts.safe, /严禁输出任何原始 HTML 标签/);
+  assert.match(Prompts.shape, /"kind":"equation"/);
+  assert.match(Prompts.shape, /"kind":"figure\|table"/);
+  assert.match(Prompts.shape, /"formula":/);
   assert.doesNotMatch(paperCfg.prompt, /综述的覆盖范围/);
+
+  // Explicit 手写区模板=完整
+  const fullHandsCfg = Prompts.config(Prompts.defaults.replace('手写区模板=精简', '手写区模板=完整'), false);
+  assert.equal(fullHandsCfg.handsMode, 'full');
+  assert.equal(fullHandsCfg.settings['手写区模板'], '完整');
 
   const reviewCfg = Prompts.config(Prompts.defaults, true);
   assert.equal(reviewCfg.review, true);
@@ -148,20 +163,24 @@ runTest('config() parses legacy v1 and 0.2.0/0.2.1 settings with safe defaults a
   assert.equal(cfg.promptVersion, 1);
   assert.equal(cfg.paperType, 'auto');
   assert.equal(cfg.embedCrops, false);
+  assert.equal(cfg.handsMode, 'compact');
   assert.equal(cfg.historyEnabled, true);
   assert.equal(cfg.historyLimit, 30);
   assert.equal(cfg.historyRetentionDays, 30);
   assert.equal(cfg.settings['论文结构'], '自动');
   assert.equal(cfg.settings['嵌入关键原图'], '关闭');
+  assert.equal(cfg.settings['手写区模板'], '精简');
   assert.equal(cfg.settings['任务历史'], '开启');
   assert.equal(cfg.settings['历史保留条数'], '30');
 
-  // 0.2.0 / 0.2.1 settings (without 任务历史 / 历史保留条数) must parse cleanly without migration nagging or prompt overwrite
+  // 0.2.0 / 0.2.1 / 0.3.0 v2 settings (without 手写区模板 / 任务历史) parse cleanly without overwriting custom prompts
   const cfg021 = Prompts.config(V2_021_SETTINGS, false);
   assert.equal(cfg021.provider, 'OpenAI');
   assert.equal(cfg021.model, 'gpt-4.1');
   assert.equal(cfg021.paperType, 'numerical');
   assert.equal(cfg021.embedCrops, true);
+  assert.equal(cfg021.handsMode, 'compact');
+  assert.equal(cfg021.settings['手写区模板'], '精简');
   assert.equal(cfg021.promptVersion, 2);
   assert.equal(cfg021.historyEnabled, true);
   assert.equal(cfg021.historyLimit, 30);
@@ -170,7 +189,7 @@ runTest('config() parses legacy v1 and 0.2.0/0.2.1 settings with safe defaults a
   assert.equal(cfg021.settings['历史保留条数'], '30');
   assert.match(cfg021.prompt, /用户自定义0\.2\.1公共提示词/);
   assert.match(cfg021.prompt, /用户自定义0\.2\.1图表提示词/);
-  assert.equal(Prompts.needsPromptMigration(V2_021_SETTINGS), false);
+  assert.equal(Prompts.needsPromptMigration(V2_021_SETTINGS), true);
 
   // Explicit history toggles and boundary limits (1..200)
   const rawClosedMin = Prompts.defaults
@@ -217,7 +236,8 @@ runTest('config() rejects invalid provider, model, temp, scope, paperType, and t
   assert.throws(() => Prompts.config(Prompts.defaults.replace('思考模式=关闭', '思考模式=maybe'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('论文结构=自动', '论文结构=玄学'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('嵌入关键原图=关闭', '嵌入关键原图=是'), false));
-  assert.throws(() => Prompts.config(Prompts.defaults.replace('提示词版本=2', '提示词版本=abc'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('手写区模板=精简', '手写区模板=极简'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('提示词版本=3', '提示词版本=abc'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('任务历史=开启', '任务历史=maybe'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=0'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=201'), false));
@@ -230,15 +250,17 @@ runTest('config() rejects invalid provider, model, temp, scope, paperType, and t
 // ---------------------------------------------------------------------------
 // 2. needsPromptMigration() & migratePromptDefaults()
 // ---------------------------------------------------------------------------
-runTest('needsPromptMigration() detects v1 vs v2', () => {
+runTest('needsPromptMigration() detects v1/v2 vs v3', () => {
   assert.equal(Prompts.needsPromptMigration(V1_DEFAULTS), true);
+  assert.equal(Prompts.needsPromptMigration(V2_021_SETTINGS), true);
   assert.equal(Prompts.needsPromptMigration(Prompts.defaults), false);
-  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=2', '提示词版本=1')), true);
-  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=2', '提示词版本=3')), false);
+  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=3', '提示词版本=1')), true);
+  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=3', '提示词版本=2')), true);
+  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=3', '提示词版本=4')), false);
   assert.equal(Prompts.needsPromptMigration(''), false);
 });
 
-runTest('migratePromptDefaults() upgrades prompts to v2 while preserving custom user settings', () => {
+runTest('migratePromptDefaults() upgrades v1 and v2 prompts to v3 while preserving custom user settings & extra sections', () => {
   const migrated = Prompts.migratePromptDefaults(V1_DEFAULTS);
   assert.equal(Prompts.needsPromptMigration(migrated), false);
 
@@ -256,21 +278,42 @@ runTest('migratePromptDefaults() upgrades prompts to v2 while preserving custom 
   assert.equal(cfgPaper.settings['引导问题'], '关闭');
   assert.equal(cfgPaper.settings['推荐阅读路线'], '开启');
 
-  // Upgraded v2/0.3.0 metadata & defaults
-  assert.equal(cfgPaper.promptVersion, 2);
+  // Upgraded v3 metadata & defaults
+  assert.equal(cfgPaper.promptVersion, 3);
   assert.equal(cfgPaper.paperType, 'auto');
   assert.equal(cfgPaper.embedCrops, false);
+  assert.equal(cfgPaper.handsMode, 'compact');
+  assert.equal(cfgPaper.settings['手写区模板'], '精简');
   assert.equal(cfgPaper.historyEnabled, true);
   assert.equal(cfgPaper.historyLimit, 30);
   assert.equal(cfgPaper.settings['任务历史'], '开启');
   assert.equal(cfgPaper.settings['历史保留条数'], '30');
 
-  // Prompt bodies replaced with v2 defaults
+  // Prompt bodies replaced with v3 defaults
   assert.doesNotMatch(migrated, /旧版公共提示词内容/);
   assert.doesNotMatch(migrated, /旧版翻译提示词内容/);
   assert.match(cfgPaper.prompt, /直观机制/);
   assert.match(cfgPaper.prompt, /中文术语（English Term, ABBR）/);
+  assert.match(cfgPaper.prompt, /至少 1 至 2 项 equation 或 derivation/);
   assert.match(cfgReview.prompt, /综述的覆盖范围/);
+
+  // v2 -> v3 preserves user's custom settings, history config, custom handsMode, and extra custom sections
+  const v2WithExtra =
+    V2_021_SETTINGS.replace('本地缓存=开启', '本地缓存=开启\n任务历史=关闭\n历史保留条数=80\n手写区模板=完整') +
+    '\n[我的学科补充]\n保留自定义分区内容\n';
+  const migratedV2 = Prompts.migratePromptDefaults(v2WithExtra);
+  assert.equal(Prompts.needsPromptMigration(migratedV2), false);
+  const cfgV2 = Prompts.config(migratedV2, false);
+  assert.equal(cfgV2.promptVersion, 3);
+  assert.equal(cfgV2.provider, 'OpenAI');
+  assert.equal(cfgV2.model, 'gpt-4.1');
+  assert.equal(cfgV2.paperType, 'numerical');
+  assert.equal(cfgV2.embedCrops, true);
+  assert.equal(cfgV2.handsMode, 'full');
+  assert.equal(cfgV2.historyEnabled, false);
+  assert.equal(cfgV2.historyLimit, 80);
+  assert.match(migratedV2, /\[我的学科补充\]/);
+  assert.match(migratedV2, /保留自定义分区内容/);
 });
 
 // ---------------------------------------------------------------------------
@@ -313,6 +356,8 @@ runTest('buildPartialPrompt() generates targeted system and user prompts for eac
   assert.deepEqual(v.targetFields, ['visuals', 'limits']);
   assert.match(v.system, /严禁输出 title/);
   assert.match(v.system, /标准 LaTeX/);
+  assert.match(v.system, /"formula":/);
+  assert.match(v.system, /至少 1 至 2 项/);
   assert.match(v.user, /§3\.1 连续时间模型/);
 
   const g = Prompts.buildPartialPrompt('guide', cfg, existing);
@@ -322,6 +367,7 @@ runTest('buildPartialPrompt() generates targeted system and user prompts for eac
   assert.ok(!g.targetFields.includes('title'));
   assert.ok(!g.targetFields.includes('visuals'));
   assert.match(g.system, /严禁返回 title、abstract 或 visuals/);
+  assert.match(g.system, /不得以“这\/该\/其”开头/);
   assert.match(g.user, /Fig\. 1/);
 
   assert.throws(() => Prompts.buildPartialPrompt('unknown', cfg, existing));
@@ -796,6 +842,272 @@ runTest('validBatch() and missing() preserve 0.1.1 behavior', () => {
 
   const gaps = Parse.missing({ title: '', abstract: '', focus: 'x', features: [], route: [], visuals: [] }, { abstract: 'abs' }, true);
   assert.deepEqual(gaps, ['题名译文', '摘要译文', '关注点', '阅读路线', '图表公式']);
+});
+
+// ---------------------------------------------------------------------------
+// 11. PG-004: visuals[].formula, compound paperType, anti-truncation dedupe
+// ---------------------------------------------------------------------------
+runTest('normalize() extracts visuals[].formula cleanly without colliding with label equation alias', () => {
+  const n = Parse.normalize({
+    focus: '核心定位',
+    visuals: [
+      {
+        kind: 'equation',
+        equation: 'Eq. (3)',
+        anchor: '(3)',
+        formula: 'f(t, x) := u_t + \\mathcal{N}[u]',
+        why: '定义物理信息残差',
+        reading: 'u 为网络预测解',
+      },
+      {
+        kind: 'equation',
+        label: '式 (4)',
+        anchor: '(4)',
+        latex: '\\mathrm{MSE} = \\mathrm{MSE}_u + \\mathrm{MSE}_f',
+        why: '总损失函数',
+      },
+      {
+        kind: 'figure',
+        label: 'Fig. 1',
+        anchor: 'Fig. 1',
+        why: '预测解云图',
+      },
+    ],
+  });
+
+  assert.equal(n.visuals[0].label, 'Eq. (3)');
+  assert.equal(n.visuals[0].formula, 'f(t, x) := u_t + \\mathcal{N}[u]');
+  assert.equal(n.visuals[1].label, '式 (4)');
+  assert.equal(n.visuals[1].formula, '\\mathrm{MSE} = \\mathrm{MSE}_u + \\mathrm{MSE}_f');
+  assert.equal(n.visuals[2].formula, '');
+
+  // Legacy visual without formula gets formula: '' on upgradeCacheRecord
+  const upgraded = Parse.upgradeCacheRecord({
+    cacheVersion: 2,
+    promptVersion: 2,
+    result: {
+      focus: '定位',
+      visuals: [
+        { label: 'Fig. 1', anchor: 'Fig. 1', why: '云图', page: 3, verified: true },
+        { label: '式 (3)', anchor: '(3)', formula: 'u_t = 0', why: '控制方程', page: 2, verified: true },
+      ],
+      route: [],
+    },
+  });
+  assert.equal(upgraded.result.visuals[0].formula, '');
+  assert.equal(upgraded.result.visuals[1].formula, 'u_t = 0');
+});
+
+runTest('normalizePaperType() maps compound interdisciplinary annotations to interdisciplinary', () => {
+  assert.equal(Parse.normalizePaperType('numerical + ml'), 'interdisciplinary');
+  assert.equal(Parse.normalizePaperType('数值计算 + 机器学习'), 'interdisciplinary');
+  assert.equal(Parse.normalizePaperType('ml/numerical'), 'interdisciplinary');
+  assert.equal(Parse.normalizePaperType('理论、数值计算'), 'interdisciplinary');
+  assert.equal(Parse.normalizePaperType('ML & PDE'), 'interdisciplinary');
+  assert.equal(Parse.normalizePaperType('numerical|ml'), 'interdisciplinary');
+  assert.equal(Parse.normalizePaperType('跨学科（数值计算 + 机器学习）'), 'interdisciplinary');
+  assert.equal(Parse.normalizePaperType('interdisciplinary (PINN)'), 'interdisciplinary');
+  assert.equal(Parse.normalizePaperType('数值计算（偏微分方程）'), 'numerical');
+  assert.equal(Parse.normalizePaperType('未知类型'), 'general');
+  assert.equal(Parse.normalizePaperType(''), null);
+});
+
+runTest('dedupeRouteAndVisuals() prevents dangling half-sentences, protects LaTeX/parens, and stays idempotent', () => {
+  // Case A: Raissi 2019 regression — prev sentence (< 0.75 overlap) has reading guide word "核对", next starts with "这有助"
+  const raissiGuard = Parse.dedupeRouteAndVisuals({
+    route: [
+      {
+        label: '附录表 A.1',
+        anchor: 'Table A.1',
+        why: '核对附录表 A.1 中网络结构与配点数量变化下的非单调误差行为。这有助于判断作者“数据高效”主张的适用条件与不确定性。',
+      },
+    ],
+    visuals: [
+      {
+        label: 'Table A.1',
+        anchor: 'Table A.1',
+        why: '展示配点数量变化下的非单调误差行为与网络宽度敏感性',
+        reading: '按 Nu 与 Nf 交叉列表',
+        numbers: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27',
+        supports: '提示配点增多不必然单调降误差',
+      },
+    ],
+  });
+  assert.equal(raissiGuard.route[0].why.startsWith('这有助'), false);
+  assert.match(raissiGuard.route[0].why, /核对附录表 A\.1/);
+
+  // Case B: High-overlap prev sentence (>= 0.75, no guide word) + dangling lead -> never emits dangling lead
+  const highOverlapDangling = Parse.dedupeRouteAndVisuals({
+    route: [
+      {
+        label: '附录表 A.1',
+        anchor: 'Table A.1',
+        why: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27。这有助于判断作者“数据高效”主张的适用条件与不确定性。',
+      },
+    ],
+    visuals: [
+      {
+        label: 'Table A.1',
+        anchor: 'Table A.1',
+        why: '展示非单调误差行为',
+        numbers: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27',
+      },
+    ],
+  });
+  assert.equal(highOverlapDangling.route[0].why, '见下方图表公式详析');
+
+  // Case C: Dangling sentence followed by a self-contained sentence converges to the self-contained sentence
+  const withSelfContained = Parse.dedupeRouteAndVisuals({
+    route: [
+      {
+        label: '附录表 A.1',
+        anchor: 'Table A.1',
+        why: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27。这表明误差并不单调下降。重点检验采样分布与边界条件的影响。',
+      },
+    ],
+    visuals: [
+      {
+        label: 'Table A.1',
+        anchor: 'Table A.1',
+        why: '展示非单调误差行为',
+        numbers: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27',
+      },
+    ],
+  });
+  assert.equal(withSelfContained.route[0].why, '重点检验采样分布与边界条件的影响（见下方图表公式详析）');
+
+  // Case D: Safe splitting protects LaTeX \; and semicolons inside parentheses
+  const safeSplit = Parse.dedupeRouteAndVisuals({
+    route: [
+      {
+        label: '式 (3)',
+        anchor: '(3)',
+        why: '先看 $f(x; \\theta) = u_t \\; + \\mathcal{N}[u]$ 的结构（含边界条件；详见正文）。固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27。',
+      },
+    ],
+    visuals: [
+      {
+        label: '式 (3)',
+        anchor: '(3)',
+        why: '定义残差',
+        numbers: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27',
+      },
+    ],
+  });
+  assert.equal(
+    safeSplit.route[0].why,
+    '先看 $f(x; \\theta) = u_t \\; + \\mathcal{N}[u]$ 的结构（含边界条件；详见正文）（见下方图表公式详析）'
+  );
+
+  // Case E: Idempotency (never appends suffix twice)
+  const twice = Parse.dedupeRouteAndVisuals(safeSplit);
+  assert.equal(twice.route[0].why, safeSplit.route[0].why);
+
+  // Case F: upgradeCacheRecord repairs legacy 0.3.0 dangling half-sentence caches
+  const legacyBroken = Parse.upgradeCacheRecord({
+    cacheVersion: 2,
+    promptVersion: 2,
+    result: {
+      focus: '定位',
+      route: [
+        {
+          label: '表 A.1',
+          anchor: 'Table A.1',
+          why: '这有助于判断作者“数据高效”主张的适用条件与不确定性（见下方图表公式详析）',
+          page: 12,
+          verified: true,
+        },
+      ],
+      visuals: [],
+    },
+  });
+  assert.equal(legacyBroken.result.route[0].why, '见下方图表公式详析');
+
+  // Case G: English dangling lead is also guarded
+  const enDangling = Parse.dedupeRouteAndVisuals({
+    route: [
+      {
+        label: 'Table A.1',
+        anchor: 'Table A.1',
+        why: 'Fixed Nu=100, collocation points increase from 2000 to 4000, error rises from 0.066 to 0.27. This helps verify the non-monotonic sensitivity.',
+      },
+    ],
+    visuals: [
+      {
+        label: 'Table A.1',
+        anchor: 'Table A.1',
+        why: 'Non-monotonic error behavior',
+        numbers: 'Fixed Nu=100, collocation points increase from 2000 to 4000, error rises from 0.066 to 0.27.',
+      },
+    ],
+  });
+  assert.equal(enDangling.route[0].why, '见下方图表公式详析');
+
+  // Case H: mergePartialResult('visuals') and ('guide') run dedupeRouteAndVisuals
+  const mergedVisuals = Parse.mergePartialResult(
+    {
+      focus: '定位',
+      route: [
+        {
+          label: 'Table A.1',
+          anchor: 'Table A.1',
+          why: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27。这有助于判断适用条件。',
+          page: 12,
+          verified: true,
+        },
+      ],
+      visuals: [],
+      papers: [],
+    },
+    'visuals',
+    {
+      visuals: [
+        {
+          kind: 'table',
+          label: 'Table A.1',
+          anchor: 'Table A.1',
+          why: '非单调误差行为',
+          numbers: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27',
+        },
+      ],
+    },
+    ['Table A.1'],
+    mockVerify
+  );
+  assert.equal(mergedVisuals.route[0].why, '见下方图表公式详析');
+
+  const mergedGuide = Parse.mergePartialResult(
+    {
+      focus: '旧定位',
+      route: [],
+      visuals: [
+        {
+          kind: 'table',
+          label: 'Table A.1',
+          anchor: 'Table A.1',
+          why: '非单调误差行为',
+          numbers: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27',
+          page: 12,
+          verified: true,
+        },
+      ],
+      papers: [],
+    },
+    'guide',
+    {
+      focus: '新定位',
+      route: [
+        {
+          label: 'Table A.1',
+          anchor: 'Table A.1',
+          why: '固定 Nu=100，配点从 2000 增至 4000，误差从 0.066 上升到 0.27。这有助于判断适用条件。',
+        },
+      ],
+    },
+    ['Table A.1'],
+    mockVerify
+  );
+  assert.equal(mergedGuide.route[0].why, '见下方图表公式详析');
 });
 
 console.log('All prompts & parse tests PASSED!');
