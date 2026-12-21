@@ -1,0 +1,61 @@
+name: PaperGuide release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to attach build artifacts to (e.g. v0.3.2); leave empty to use v<manifest version>'
+        required: false
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Run offline tests and build verified XPI
+        run: make build
+      - name: Prepare release assets
+        id: assets
+        run: |
+          VERSION=$(python3 -c "import json; print(json.load(open('src/manifest.json', encoding='utf-8'))['version'])")
+          TAG="${{ github.event.inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+              TAG="${{ github.ref_name }}"
+            else
+              TAG="v${VERSION}"
+            fi
+          fi
+          SRC_XPI="dist/PaperGuide-${VERSION}-dev.xpi"
+          REL_XPI="dist/PaperGuide-${VERSION}.xpi"
+          cp "$SRC_XPI" "$REL_XPI"
+          (cd dist && sha256sum "PaperGuide-${VERSION}.xpi" > SHA256SUMS.txt)
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "xpi=${REL_XPI}" >> "$GITHUB_OUTPUT"
+          cat dist/SHA256SUMS.txt
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.assets.outputs.tag }}"
+          VERSION="${{ steps.assets.outputs.version }}"
+          XPI="${{ steps.assets.outputs.xpi }}"
+          SHA=$(awk '{print $1}' dist/SHA256SUMS.txt)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$XPI" dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" "$XPI" dist/SHA256SUMS.txt \
+              --title "PaperGuide ${VERSION}" \
+              --notes "$(printf '## 安装方式\n1. 下载下方附件中的 `PaperGuide-%s.xpi`。\n2. 打开 **Zotero 10** → `工具` → `插件` → 右上角齿轮 → `从文件安装插件`，选择刚下载的 `.xpi` 文件。\n3. 在 `工具 → PaperGuide → 阅读设置` 中选择 API 服务并设置密钥即可使用。\n\n## SHA-256\n`%s`\n\n完整变更见 [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md)。\n' "$VERSION" "$SHA" "${{ github.repository }}" "$TAG")"
+          fi
