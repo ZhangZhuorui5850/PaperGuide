@@ -1,6 +1,6 @@
 # PG-005 · 修复等待发送确认时原生模态弹窗冻结与窗口锁死
 
-**开发中（目标版本 0.3.2）** · 2026-12-21 登记 · 反馈版本 0.3.1 · [返回路线图](../ROADMAP.md)
+**已修复并安装（0.3.2）** · 2026-12-21 登记 · 反馈版本 0.3.1 · 修复版本 0.3.2 · [返回路线图](../ROADMAP.md)
 
 ## 复现、预期与实测
 
@@ -26,14 +26,15 @@
 
 ## 验收清单
 
-- [ ] 发送前确认全程不调用 `Services.prompt.confirm`，`win.windowUtils.isInModalState() === false`、`panel.windowUtils.isInModalState() === false`、`commonDialog` 数为 `0`。
-- [ ] 进入 `confirm` 阶段时，菜单明确显示「待确认发送」，主窗遮挡预览窗时点击菜单可毫秒级把预览窗带到前台；预览窗关闭后点击菜单可重新打开并展示同一待确认卡片。
-- [ ] 点击「确认发送」立即继续请求；点击「取消（不发送）」或点击「取消任务」均立刻释放占用且 0 联网请求。
-- [ ] `documentOf(pdf)` 遇到未加载旧标签时不再把用户强行切离当前标签页。
-- [ ] 离线 19 场景回归测试 + 隔离 Zotero 10 真机非模态确认实测通过，安装 `0.3.2` 至日常库核验可用并推送 GitHub。
+- [x] 发送前确认全程不调用 `Services.prompt.confirm`，`win.windowUtils.isInModalState() === false`、`panel.windowUtils.isInModalState() === false`、`commonDialog` 数为 `0`。
+- [x] 进入 `confirm` 阶段时，菜单明确显示「待确认发送」，主窗遮挡预览窗时点击菜单可毫秒级把预览窗带到前台；预览窗关闭后点击菜单可重新打开并展示同一待确认卡片。
+- [x] 点击「确认发送」立即继续请求；点击「取消（不发送）」或点击「取消任务」均立刻释放占用且 0 联网请求。
+- [x] `documentOf(pdf)` 遇到未加载旧标签时不再把用户强行切离当前标签页。
+- [x] 离线 19 场景回归测试 + 隔离 Zotero 10 真机非模态确认实测通过，安装 `0.3.2` 至日常库核验可用并推送 GitHub。
 
 ## 变更记录
 
 | 日期 | 状态 | 依据与决定 |
 | --- | --- | --- |
 | 2026-12-21 | 开发中 | 采集用户日常库两次 9–10s 卡死现场并在隔离 Zotero 10 完整复现，定位 `Services.prompt.confirm(panel)` 同步模态冻结 + `openTaskCenter()` 焦点撕裂 + `Zotero.Reader.open` 旧标签强切根因，启动 0.3.2 非模态确认根治修复。 |
+| 2026-12-21 | 已修复（0.3.2） | 完成提交 `eb3e43d`（`window.xhtml` 新增 `#confirmBox` 非模态确认面板、`bootstrap.js` 移除真实 UI 中发送前 `Services.prompt.confirm` 并补遮挡提醒/`documentOf` 切回原标签/全局 `modalPromptOpen` 互斥、`tasks.js` 菜单明示 `待确认发送：`）与 `81f23c3`（`workflow-test.cjs` 19 场景 + `trial.js` Check 8）。隔离 Zotero 10 真机实测 `pg005-nonmodal-confirm ok httpCalls=1 winTicks=39 panelTicks=36 maxWinGap=68ms`，`commonDialog === 0` 且两窗均非模态。构建 `dist/PaperGuide-0.3.2-dev.xpi`（SHA-256 `f6297c438952f877dadd80e4e56588dfb441a71430eb22e5822cc22399028065`）并安装启用至日常 Zotero 10。 |
