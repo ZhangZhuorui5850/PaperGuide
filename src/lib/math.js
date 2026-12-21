@@ -86,7 +86,8 @@
 
   const CJK_RANGE = '\\u4e00-\\u9fff\\u3400-\\u4dbf';
   const LATIN_NUM_RANGE = 'A-Za-z0-9α-ωΑ-ΩΔΓΛΩΦΠΨΣΘΞ';
-  const LATIN_NUM_END_RANGE = `${LATIN_NUM_RANGE}²³¹⁰⁴⁵⁶⁷⁸⁹`;
+  const LATIN_NUM_END_RANGE = `${LATIN_NUM_RANGE}²³¹⁰⁴⁵⁶⁷⁸⁹%‰℃`;
+  const ENDS_STRONG_CLOSE_RE = new RegExp(`[${LATIN_NUM_END_RANGE})\\]]$`);
 
   const CJK_THEN_LATIN_RE = new RegExp(`([${CJK_RANGE}])([${LATIN_NUM_RANGE}])`, 'g');
   const LATIN_THEN_CJK_RE = new RegExp(`([${LATIN_NUM_END_RANGE}])([${CJK_RANGE}])`, 'g');
@@ -299,15 +300,263 @@
     return safe;
   }
 
+  const LATEX_SKIP_ONE_ARG_CMDS = new Set([
+    'text',
+    'textrm',
+    'textbf',
+    'textit',
+    'mathrm',
+    'mathbf',
+    'mathit',
+    'mathsf',
+    'mathtt',
+    'mathcal',
+    'mathbb',
+    'mathfrak',
+    'operatorname',
+    'mbox',
+    'begin',
+    'end',
+    'color',
+    'label',
+    'ref',
+    'eqref',
+    'tag',
+  ]);
+  const LATEX_SKIP_TWO_ARG_CMDS = new Set(['textcolor', 'href']);
+
+  const LATEX_TIER1_ABBRS = new Set([
+    'MSE', 'MAE', 'RMSE', 'MAPE', 'SMAPE', 'NMSE', 'NRMSE', 'PSNR', 'SSIM',
+    'ELBO', 'NLL', 'BCE', 'AUC', 'IoU', 'SNR', 'AIC', 'BIC', 'CFL',
+    'PDE', 'ODE', 'SDE', 'PINN', 'MLP', 'CNN', 'RNN', 'LSTM', 'GRU',
+    'GAN', 'VAE', 'SGD', 'BFGS', 'FEM', 'FDM', 'FVM', 'CFD', 'FFT', 'DFT',
+    'SVD', 'PCA', 'POD', 'DMD', 'TVD', 'WENO', 'ReLU', 'GELU', 'SiLU',
+  ]);
+  const LATEX_TIER2_DIMLESS = new Set(['Re', 'Nu', 'Pe', 'Pr', 'Ma', 'Gr', 'Ra']);
+
+  const SCI_LATEX_BRACED_EXP_RE = /^(\d+(?:\.\d+)?)\s*\\(?:mathrm|text|textrm)\{[eE]\}\s*\{\s*([+-]?\d+)\s*\}/;
+  const SCI_LATEX_INLINE_EXP_RE = /^(\d+(?:\.\d+)?)\s*\\(?:mathrm|text|textrm)\{[eE]\s*([+-]?\d+)\}/;
+  const SCI_LATEX_TRAILING_EXP_RE = /^(\d+(?:\.\d+)?)\s*\\(?:mathrm|text|textrm)\{[eE]\}\s*([+-]\d+)(?![0-9_^])/;
+  const SCI_BARE_EXP_RE = /^(\d+(?:\.\d+)?)[eE]([+-]\d+)(?![A-Za-z0-9_^])/;
+
+  const TIER2_DIMLESS_NEXT_RE = /^\s*(?:[=<>_(]|\\(?:leq|le|geq|ge|approx|sim|ll|gg)(?![A-Za-z]))/;
+  const TIER2_KL_NEXT_RE = /^\s*(?:[([_^|]|\\\|)/;
+
+  function normalizeSciExponent(expStr) {
+    const s = String(expStr || '').trim();
+    const neg = s.startsWith('-');
+    const digits = s.replace(/^[+-]/, '').replace(/^0+(?=\d)/, '');
+    if (!digits || digits === '0') return '0';
+    return (neg ? '-' : '') + digits;
+  }
+
+  function findMatchingBrace(str, openIdx) {
+    let depth = 0;
+    for (let i = openIdx; i < str.length; i++) {
+      if (str[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (str[i] === '{') {
+        depth++;
+      } else if (str[i] === '}') {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  function findMatchingBracket(str, openIdx) {
+    let depth = 0;
+    for (let i = openIdx; i < str.length; i++) {
+      if (str[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (str[i] === '[') {
+        depth++;
+      } else if (str[i] === ']') {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  function prevNonSpaceUnescapedScript(str, idx) {
+    let k = idx - 1;
+    while (k >= 0 && /\s/.test(str[k])) k--;
+    if (k < 0) return '';
+    const ch = str[k];
+    if ((ch === '_' || ch === '^') && !isEscapedAt(str, k)) {
+      return ch;
+    }
+    return '';
+  }
+
+  function normalizeLatexTypography(latex) {
+    if (typeof latex !== 'string') return '';
+    if (!latex) return '';
+
+    const len = latex.length;
+    const braceStack = [];
+    let out = '';
+    let i = 0;
+
+    while (i < len) {
+      const ch = latex[i];
+
+      // 1. LaTeX commands and protected command arguments
+      if (ch === '\\') {
+        if (i + 1 < len && /[A-Za-z]/.test(latex[i + 1])) {
+          let j = i + 1;
+          while (j < len && /[A-Za-z]/.test(latex[j])) j++;
+          const cmd = latex.slice(i + 1, j);
+          const skipCount = LATEX_SKIP_TWO_ARG_CMDS.has(cmd)
+            ? 2
+            : LATEX_SKIP_ONE_ARG_CMDS.has(cmd)
+              ? 1
+              : 0;
+
+          if (skipCount > 0) {
+            let k = j;
+            // Optional star (e.g. \operatorname*, \tag*)
+            if (k < len && latex[k] === '*') k++;
+            // Optional bracket argument (e.g. \textcolor[RGB]{...}{...})
+            let ws = k;
+            while (ws < len && /\s/.test(latex[ws])) ws++;
+            if (ws < len && latex[ws] === '[') {
+              const closeBr = findMatchingBracket(latex, ws);
+              if (closeBr !== -1) {
+                k = closeBr + 1;
+              }
+            }
+            for (let a = 0; a < skipCount; a++) {
+              let argStart = k;
+              while (argStart < len && /\s/.test(latex[argStart])) argStart++;
+              if (argStart < len && latex[argStart] === '{') {
+                const closeBrace = findMatchingBrace(latex, argStart);
+                if (closeBrace !== -1) {
+                  k = closeBrace + 1;
+                  continue;
+                }
+              }
+              break;
+            }
+            out += latex.slice(i, k);
+            i = k;
+            continue;
+          }
+
+          // Ordinary command name (e.g. \frac, \alpha, \Re, \Pr) is preserved verbatim
+          out += latex.slice(i, j);
+          i = j;
+          continue;
+        }
+
+        // Control symbol (e.g. \\, \;, \{, \}, \|, \ )
+        const end = Math.min(len, i + 2);
+        out += latex.slice(i, end);
+        i = end;
+        continue;
+      }
+
+      // 2. Track brace groups (subscripts vs others) without skipping their contents
+      if (ch === '{') {
+        const script = prevNonSpaceUnescapedScript(latex, i);
+        braceStack.push(script === '_' ? 'sub' : 'other');
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === '}') {
+        if (braceStack.length > 0) braceStack.pop();
+        out += ch;
+        i++;
+        continue;
+      }
+
+      // 3. Scientific notation inside math nodes
+      if (ch >= '0' && ch <= '9') {
+        const prevChar = i > 0 ? latex[i - 1] : '';
+        if (!prevChar || !/[A-Za-z0-9_\\^]/.test(prevChar)) {
+          const rest = latex.slice(i);
+          const m =
+            rest.match(SCI_LATEX_BRACED_EXP_RE) ||
+            rest.match(SCI_LATEX_INLINE_EXP_RE) ||
+            rest.match(SCI_LATEX_TRAILING_EXP_RE) ||
+            rest.match(SCI_BARE_EXP_RE);
+          if (m) {
+            out += `${m[1]} \\times 10^{${normalizeSciExponent(m[2])}}`;
+            i += m[0].length;
+            continue;
+          }
+        }
+        out += ch;
+        i++;
+        continue;
+      }
+
+      // 4. Multi-letter math abbreviations (Tier 1 & context-gated Tier 2)
+      if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+        let j = i + 1;
+        while (j < len && ((latex[j] >= 'A' && latex[j] <= 'Z') || (latex[j] >= 'a' && latex[j] <= 'z'))) {
+          j++;
+        }
+        const word = latex.slice(i, j);
+        let shouldRoman = false;
+
+        if (LATEX_TIER1_ABBRS.has(word)) {
+          shouldRoman = true;
+        } else if (LATEX_TIER2_DIMLESS.has(word)) {
+          const after = latex.slice(j);
+          const before = latex.slice(0, i);
+          if (!/^\s*\^/.test(after)) {
+            const isStandalone = before.trim() === '' && after.trim() === '';
+            if (isStandalone || TIER2_DIMLESS_NEXT_RE.test(after)) {
+              shouldRoman = true;
+            }
+          }
+        } else if (word === 'KL') {
+          const after = latex.slice(j);
+          const before = latex.slice(0, i);
+          const isStandalone = before.trim() === '' && after.trim() === '';
+          const inSubscript =
+            prevNonSpaceUnescapedScript(latex, i) === '_' || braceStack.includes('sub');
+          if (isStandalone || inSubscript || TIER2_KL_NEXT_RE.test(after)) {
+            shouldRoman = true;
+          }
+        }
+
+        if (shouldRoman) {
+          const script = prevNonSpaceUnescapedScript(latex, i);
+          out += script ? `{\\mathrm{${word}}}` : `\\mathrm{${word}}`;
+        } else {
+          out += word;
+        }
+        i = j;
+        continue;
+      }
+
+      out += ch;
+      i++;
+    }
+
+    return out;
+  }
+
   function formatMathNode(latex, block = false) {
     if (typeof latex !== 'string') return '';
     const trimmed = latex.trim();
     if (!trimmed) return '';
     if (isValidLatexForNode(trimmed, !!block)) {
+      const normalized = normalizeLatexTypography(trimmed);
+      const safeLatex = isValidLatexForNode(normalized, !!block) ? normalized : trimmed;
       if (block) {
-        return '<pre class="math">$$' + esc(trimmed) + '$$</pre>';
+        return '<pre class="math">$$' + esc(safeLatex) + '$$</pre>';
       }
-      return '<span class="math">$' + esc(trimmed) + '$</span>';
+      return '<span class="math">$' + esc(safeLatex) + '$</span>';
     }
     return renderReadableMath(trimmed);
   }
@@ -552,7 +801,13 @@
     if (allowBold) {
       escaped = escaped.replace(
         /\*\*([^\n*](?:[^\n]*?[^\n*])?)\*\*/g,
-        '<strong>$1</strong>'
+        (_, inner) => {
+          const m = inner.match(/^([\s\S]*\S)([：:])$/);
+          if (m) {
+            return `<strong>${m[1]}</strong>${m[2]}`;
+          }
+          return `<strong>${inner}</strong>`;
+        }
       );
     }
 
@@ -622,7 +877,18 @@
           ) {
             prev.value += ' ';
           }
-        } else if (/^<\/(?:sup|sub|strong|em|code)>$/i.test(cur.value)) {
+        } else if (/^<\/strong>$/i.test(cur.value)) {
+          if (
+            prev &&
+            prev.type === 'text' &&
+            ENDS_STRONG_CLOSE_RE.test(prev.value) &&
+            next &&
+            next.type === 'text' &&
+            STARTS_CJK_RE.test(next.value)
+          ) {
+            next.value = ' ' + next.value;
+          }
+        } else if (/^<\/(?:sup|sub|em|code)>$/i.test(cur.value)) {
           if (
             prev &&
             prev.type === 'text' &&
@@ -737,6 +1003,7 @@
     esc,
     formatInline,
     formatMathNode,
+    normalizeLatexTypography,
     renderReadableMath,
     isComplexLatex,
     normalizeSpacing,

@@ -10,6 +10,7 @@ const {
   esc,
   formatInline,
   formatMathNode,
+  normalizeLatexTypography,
   renderReadableMath,
   isComplexLatex,
   normalizeSpacing,
@@ -45,7 +46,7 @@ test('2. Simple prose variables and scientific notation render as safe sub/sup',
 test('3. Valid inline $...$ expressions emit native KaTeX math nodes (and allowMathNodes:false degrades cleanly)', () => {
   assert.equal(formatInline('$N_u$'), '<span class="math">$N_u$</span>');
   assert.equal(formatInline('$N_f$'), '<span class="math">$N_f$</span>');
-  assert.equal(formatInline('$MSE_u$'), '<span class="math">$MSE_u$</span>');
+  assert.equal(formatInline('$MSE_u$'), '<span class="math">$\\mathrm{MSE}_u$</span>');
   assert.equal(formatInline('$L^2$'), '<span class="math">$L^2$</span>');
   assert.equal(formatInline('$\\lambda_1$'), '<span class="math">$\\lambda_1$</span>');
   assert.equal(formatInline('$10^{-3}$'), '<span class="math">$10^{-3}$</span>');
@@ -231,7 +232,7 @@ test('9. Currency values and non-math prose spans are NOT treated as LaTeX math'
   // Explicit LaTeX \text{...} with CJK inside valid equation DOES become a math node
   assert.equal(
     formatInline('$\\text{总损失} = MSE_u + MSE_f$'),
-    '<span class="math">$\\text{总损失} = MSE_u + MSE_f$</span>'
+    '<span class="math">$\\text{总损失} = \\mathrm{MSE}_u + \\mathrm{MSE}_f$</span>'
   );
 });
 
@@ -270,8 +271,145 @@ test('11. Zotero-style script loading exposes globalThis.PG_Math', () => {
   assert.equal(typeof sandbox.PG_Math, 'object');
   assert.equal(typeof sandbox.PG_Math.formatInline, 'function');
   assert.equal(typeof sandbox.PG_Math.renderReadableMath, 'function');
+  assert.equal(typeof sandbox.PG_Math.normalizeLatexTypography, 'function');
   assert.equal(sandbox.PG_Math.formatInline('MSE_u'), 'MSE<sub>u</sub>');
-  assert.equal(sandbox.PG_Math.formatInline('$MSE_u$'), '<span class="math">$MSE_u$</span>');
+  assert.equal(sandbox.PG_Math.formatInline('$MSE_u$'), '<span class="math">$\\mathrm{MSE}_u$</span>');
+});
+
+test('12. normalizeLatexTypography romanizes Tier 1 math abbreviations safely and idempotently', () => {
+  assert.equal(normalizeLatexTypography('MSE_u + MSE_f'), '\\mathrm{MSE}_u + \\mathrm{MSE}_f');
+  assert.equal(normalizeLatexTypography('L_{MSE} + L_{RMSE}'), 'L_{\\mathrm{MSE}} + L_{\\mathrm{RMSE}}');
+  // Unbraced _ or ^ wraps with {\mathrm{...}} for strict KaTeX validity
+  assert.equal(normalizeLatexTypography('L_MSE + x^PINN'), 'L_{\\mathrm{MSE}} + x^{\\mathrm{PINN}}');
+  assert.equal(
+    normalizeLatexTypography('\\frac{MAE + PSNR}{SSIM} + ReLU(x) + GELU(y) + SiLU(z)'),
+    '\\frac{\\mathrm{MAE} + \\mathrm{PSNR}}{\\mathrm{SSIM}} + \\mathrm{ReLU}(x) + \\mathrm{GELU}(y) + \\mathrm{SiLU}(z)'
+  );
+  assert.equal(
+    normalizeLatexTypography('CFL < 1, \\quad PDE, ODE, SDE, SVD, PCA, ELBO'),
+    '\\mathrm{CFL} < 1, \\quad \\mathrm{PDE}, \\mathrm{ODE}, \\mathrm{SDE}, \\mathrm{SVD}, \\mathrm{PCA}, \\mathrm{ELBO}'
+  );
+
+  // Protected commands and their arguments must be skipped
+  const protectedExprs = [
+    '\\text{MSE and 1.97e-3}',
+    '\\textrm{PINN}',
+    '\\textbf{RMSE}',
+    '\\mathrm{MSE}_u',
+    '\\operatorname{ReLU}(x)',
+    '\\operatorname*{SVD}(A)',
+    '\\label{eq:MSE}',
+    '\\ref{eq:MSE}',
+    '\\eqref{eq:MSE}',
+    '\\tag{MSE}',
+    '\\color{blue}',
+    '\\textcolor{red}{MSE}',
+    '\\href{https://example.com/MSE}{MSE}',
+    '\\Re(z) + \\Pr(A)',
+  ];
+  for (const expr of protectedExprs) {
+    assert.equal(normalizeLatexTypography(expr), expr, `should not modify protected: ${expr}`);
+  }
+
+  // \begin{env} / \end{env} skip env names while still formatting body
+  assert.equal(
+    normalizeLatexTypography('\\begin{aligned} MSE &= MSE_u + MSE_f \\end{aligned}'),
+    '\\begin{aligned} \\mathrm{MSE} &= \\mathrm{MSE}_u + \\mathrm{MSE}_f \\end{aligned}'
+  );
+
+  // Idempotency
+  const sample = 'L_MSE + L_{RMSE} + \\frac{MSE_u}{MAE} + 6.7\\mathrm{e}{-4} + Re = 100 + D_{KL}(p \\| q)';
+  const once = normalizeLatexTypography(sample);
+  assert.equal(normalizeLatexTypography(once), once);
+
+  // Bare prose MSE_u remains MSE<sub>u</sub>
+  assert.equal(formatInline('损失 MSE_u 与 MSE_f'), '损失 MSE<sub>u</sub> 与 MSE<sub>f</sub>');
+});
+
+test('13. Tier 2 dimensionless numbers and KL use strict context gating (never mangle Re^{i\\theta} or A = KL)', () => {
+  // Must NOT mangle complex exponentials or matrix products
+  assert.equal(formatInline('$Re^{i\\theta}$'), '<span class="math">$Re^{i\\theta}$</span>');
+  assert.equal(formatInline('$Pe^{-x}$'), '<span class="math">$Pe^{-x}$</span>');
+  assert.equal(formatInline('$Nu^{0.5}$'), '<span class="math">$Nu^{0.5}$</span>');
+  assert.equal(formatInline('$A = KL$'), '<span class="math">$A = KL$</span>');
+  assert.equal(formatInline('$A = Re$'), '<span class="math">$A = Re$</span>');
+  assert.equal(formatInline('$xRe = 1$'), '<span class="math">$xRe = 1$</span>');
+
+  // Dimensionless numbers with valid relational/subscript/call/standalone contexts
+  assert.equal(normalizeLatexTypography('Re = 100'), '\\mathrm{Re} = 100');
+  assert.equal(normalizeLatexTypography('Re \\approx 100'), '\\mathrm{Re} \\approx 100');
+  assert.equal(normalizeLatexTypography('Re \\le 10^4'), '\\mathrm{Re} \\le 10^4');
+  assert.equal(normalizeLatexTypography('Re \\ge 1000'), '\\mathrm{Re} \\ge 1000');
+  assert.equal(normalizeLatexTypography('Re \\ll 1'), '\\mathrm{Re} \\ll 1');
+  assert.equal(normalizeLatexTypography('Re \\gg 1'), '\\mathrm{Re} \\gg 1');
+  assert.equal(normalizeLatexTypography('Re \\sim 10^3'), '\\mathrm{Re} \\sim 10^3');
+  assert.equal(normalizeLatexTypography('Re < 2300'), '\\mathrm{Re} < 2300');
+  assert.equal(normalizeLatexTypography('Re > 4000'), '\\mathrm{Re} > 4000');
+  assert.equal(normalizeLatexTypography('Re_x = 500'), '\\mathrm{Re}_x = 500');
+  assert.equal(normalizeLatexTypography('Re(x)'), '\\mathrm{Re}(x)');
+  assert.equal(normalizeLatexTypography('Re'), '\\mathrm{Re}');
+  assert.equal(normalizeLatexTypography('Pr = 0.71, Ma < 0.3, Gr = 10^6, Ra > 1708'), '\\mathrm{Pr} = 0.71, \\mathrm{Ma} < 0.3, \\mathrm{Gr} = 10^6, \\mathrm{Ra} > 1708');
+
+  // KL divergence in valid contexts
+  assert.equal(normalizeLatexTypography('KL(p \\| q)'), '\\mathrm{KL}(p \\| q)');
+  assert.equal(normalizeLatexTypography('KL[p \\| q]'), '\\mathrm{KL}[p \\| q]');
+  assert.equal(normalizeLatexTypography('D_{KL}(p \\| q)'), 'D_{\\mathrm{KL}}(p \\| q)');
+  assert.equal(normalizeLatexTypography('D_KL'), 'D_{\\mathrm{KL}}');
+  assert.equal(normalizeLatexTypography('KL_1 + KL^2'), '\\mathrm{KL}_1 + \\mathrm{KL}^2');
+  assert.equal(normalizeLatexTypography('KL \\| q'), '\\mathrm{KL} \\| q');
+  assert.equal(normalizeLatexTypography('KL'), '\\mathrm{KL}');
+});
+
+test('14. Scientific notation beautification applies only inside math nodes and preserves non-sci expressions', () => {
+  assert.equal(formatInline('$6.7\\mathrm{e}{-4}$'), '<span class="math">$6.7 \\times 10^{-4}$</span>');
+  assert.equal(formatInline('$1.2\\mathrm{e}{+0}$'), '<span class="math">$1.2 \\times 10^{0}$</span>');
+  assert.equal(formatInline('$6.7\\text{e}{-04}$'), '<span class="math">$6.7 \\times 10^{-4}$</span>');
+  assert.equal(formatInline('$6.7\\textrm{E}{+03}$'), '<span class="math">$6.7 \\times 10^{3}$</span>');
+  assert.equal(formatInline('$6.7\\mathrm{e-4}$'), '<span class="math">$6.7 \\times 10^{-4}$</span>');
+  assert.equal(formatInline('$6.7\\mathrm{e}-4$'), '<span class="math">$6.7 \\times 10^{-4}$</span>');
+  assert.equal(formatInline('$1.97e-3$'), '<span class="math">$1.97 \\times 10^{-3}$</span>');
+  assert.equal(formatInline('$2.5E+02$'), '<span class="math">$2.5 \\times 10^{2}$</span>');
+  assert.equal(formatInline('$$MSE = 6.7\\mathrm{e}{-4}$$'), '<pre class="math">$$\\mathrm{MSE} = 6.7 \\times 10^{-4}$$</pre>');
+
+  // Must NOT touch non-scientific math expressions
+  assert.equal(formatInline('$2e - 1$'), '<span class="math">$2e - 1$</span>');
+  assert.equal(formatInline('$2e^x$'), '<span class="math">$2e^x$</span>');
+  assert.equal(formatInline('$x_1e-3$'), '<span class="math">$x_1e-3$</span>');
+
+  // Must NOT modify plain prose (outside math delimiters)
+  assert.equal(formatInline('相对误差为 1.97e-3 左右'), '相对误差为 1.97e-3 左右');
+
+  // If normalization makes latex exceed MAX_MATH_LEN, formatMathNode safely falls back to original valid latex
+  const nearLimit = 'MSE+'.repeat(145) + 'x'; // 581 chars <= 600, normalized > 1000 > 600
+  const nodeOut = formatMathNode(nearLimit, false);
+  assert.equal(nodeOut, `<span class="math">$${nearLimit}$</span>`);
+});
+
+test('15. Percent/permille/Celsius spacing and CommonMark bold punctuation anti-entity escaping', () => {
+  // % / ‰ / ℃ followed by CJK gets space, while punctuation and URLs are untouched
+  assert.equal(formatInline('1%的噪声与10%噪声'), '1% 的噪声与 10% 噪声');
+  assert.equal(formatInline('5‰误差与25℃条件'), '5‰ 误差与 25℃ 条件');
+  assert.equal(formatInline('误差为0.078%，极低'), '误差为 0.078%，极低');
+  assert.equal(
+    formatInline('链接 https://example.com/10%E4%B8%AD文 正常'),
+    '链接 https://example.com/10%E4%B8%AD文 正常'
+  );
+  assert.equal(
+    formatInline('$10\\%$的样本'),
+    '<span class="math">$10\\%$</span> 的样本'
+  );
+
+  // Bold trailing colon moves outside </strong> to prevent CommonMark &#xXXXX; escaping
+  assert.equal(formatInline('**核心：**上图展示'), '<strong>核心</strong>：上图展示');
+  assert.equal(formatInline('**读法/变量：**上图'), '<strong>读法/变量</strong>：上图');
+  assert.equal(formatInline('**Core:**说明'), '<strong>Core</strong>:说明');
+  assert.equal(formatInline('**：**'), '<strong>：</strong>');
+
+  // ) and ] before </strong> followed by CJK gets a space
+  assert.equal(normalizeSpacing('<strong>式 (3)</strong>展示'), '<strong>式 (3)</strong> 展示');
+  assert.equal(normalizeSpacing('<strong>[作者主张]</strong>认为'), '<strong>[作者主张]</strong> 认为');
+  assert.equal(normalizeSpacing('<strong>式 (3)</strong>：展示'), '<strong>式 (3)</strong>：展示');
+  assert.equal(normalizeSpacing('<strong>物理信息神经网络 (PINN)</strong>模型'), '<strong>物理信息神经网络 (PINN)</strong> 模型');
 });
 
 console.log(`math-test: ${passed} tests passed`);

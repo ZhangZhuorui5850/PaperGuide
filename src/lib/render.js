@@ -39,13 +39,62 @@
     return fallbackEsc(v);
   }
 
+  const EVIDENCE_BADGES = {
+    '作者主张': '<span style="display:inline-block;background-color:#f5f0e6;color:#6e5220;padding:0 5px;border-radius:3px;font-size:12px;">〔作者主张〕</span>',
+    '实验观测': '<span style="display:inline-block;background-color:#e6f4ee;color:#1b5e43;padding:0 5px;border-radius:3px;font-size:12px;">〔实验观测〕</span>',
+    'AI推断': '<span style="display:inline-block;background-color:#efeaf8;color:#513975;padding:0 5px;border-radius:3px;font-size:12px;">〔AI 推断〕</span>'
+  };
+
+  function resolveEvidenceBadge(label) {
+    const key = String(label || '').replace(/\s+/g, '');
+    return EVIDENCE_BADGES[key] || '';
+  }
+
   function applyBoldSafe(html) {
-    if (!html || !html.includes('**')) return html;
-    // Only replace **...** outside HTML tags and outside native math nodes.
-    const parts = html.split(/(<span\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/span>|<pre\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/pre>|<[^>]+>)/gi);
+    if (!html || (!html.includes('**') && !html.includes('<strong>'))) return html;
+    let out = html;
+    if (out.includes('**')) {
+      // Only replace **...** outside HTML tags and outside native math nodes.
+      const parts = out.split(/(<span\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/span>|<pre\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/pre>|<[^>]+>)/gi);
+      for (let i = 0; i < parts.length; i += 2) {
+        if (!parts[i] || !parts[i].includes('**')) continue;
+        parts[i] = parts[i].replace(/(?<![\\*])\*\*([^\s*](?:[^*\n]*?[^\s*])?)\*\*(?!\*)/g, (_, inner) => {
+          const m = inner.match(/^([\s\S]*?[^\s])([：:])$/);
+          if (m && m[1].trim()) return '<strong>' + m[1] + '</strong>' + m[2];
+          return '<strong>' + inner + '</strong>';
+        });
+      }
+      out = parts.join('');
+    }
+    if (out.includes('<strong>')) {
+      const chunks = out.split(/(<span\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/span>|<pre\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/pre>)/gi);
+      for (let i = 0; i < chunks.length; i += 2) {
+        if (!chunks[i] || !chunks[i].includes('<strong>')) continue;
+        // Move trailing full/half-width colon outside <strong> to avoid CommonMark §6.2 right-flanking entity escapes.
+        chunks[i] = chunks[i].replace(/<strong>([^<]*?[^\s<])([：:])<\/strong>/g, '<strong>$1</strong>$2');
+        // Insert a space when </strong> ends with closing punctuation followed directly by CJK/alphanumeric.
+        chunks[i] = chunks[i].replace(/(<strong>[^<]*[)\]】〕»”’]<\/strong>)(?=[\u4e00-\u9fffA-Za-z0-9])/g, '$1 ');
+      }
+      out = chunks.join('');
+    }
+    return out;
+  }
+
+  function applyEvidenceBadges(html) {
+    if (!html || !html.includes('[')) return html;
+    let out = html;
+    if (out.includes('<strong>')) {
+      const chunks = out.split(/(<span\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/span>|<pre\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/pre>)/gi);
+      for (let i = 0; i < chunks.length; i += 2) {
+        if (!chunks[i] || !chunks[i].includes('<strong>')) continue;
+        chunks[i] = chunks[i].replace(/<strong>\s*\[(作者主张|实验观测|AI\s*推断)\]\s*<\/strong>/g, (full, lbl) => resolveEvidenceBadge(lbl) || full);
+      }
+      out = chunks.join('');
+    }
+    const parts = out.split(/(<span\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/span>|<pre\b[^>]*\bclass="math"[^>]*>[\s\S]*?<\/pre>|<[^>]+>)/gi);
     for (let i = 0; i < parts.length; i += 2) {
-      if (!parts[i] || !parts[i].includes('**')) continue;
-      parts[i] = parts[i].replace(/(?<![\\*])\*\*([^\s*](?:[^*\n]*?[^\s*])?)\*\*(?!\*)/g, '<strong>$1</strong>');
+      if (!parts[i] || !parts[i].includes('[')) continue;
+      parts[i] = parts[i].replace(/\[(作者主张|实验观测|AI\s*推断)\]/g, (full, lbl) => resolveEvidenceBadge(lbl) || full);
     }
     return parts.join('');
   }
@@ -55,7 +104,7 @@
     if (!s) return '';
     const m = getMath();
     const base = (m && typeof m.formatInline === 'function') ? m.formatInline(s) : esc(s);
-    return applyBoldSafe(base);
+    return applyEvidenceBadges(applyBoldSafe(base));
   }
 
   function isEscapedBackslash(s, idx) {
@@ -247,6 +296,26 @@
     '<h3>🧭 我的选题</h3><p><span style="color:#596b72;">值得采用的分类或研究路线</span></p>\n' +
     '<h3>📚 追读清单</h3><p><span style="color:#596b72;">原始论文、理由、要核对的图表</span></p>\n' +
     '<h3>➡️ 下一步</h3><p><span style="color:#596b72;">最值得先验证的一个问题</span></p>\n'
+  ];
+
+  const compactHands = [
+    '<h2 style="color:#103f35;background-color:#e6f4ee;">📜 研究核心</h2><hr />\n' +
+    '<h3>📌 一句话定位与问题</h3><p><span style="color:#596b72;">谁用什么方法，解决了哪一关键瓶颈？</span></p>\n' +
+    '<h3>💡 创新、局限与阅读决策</h3><p><span style="color:#596b72;">最值得记住的改变、关键前提假设，以及是否精读。</span></p>\n' +
+    '<h2 style="color:#125452;background-color:#e8f4f5;">🔬 研究内容</h2><hr />\n' +
+    '<h3>⚙️ 核心方法与关键公式</h3><p><span style="color:#596b72;">输入 → 机制/公式编号 → 输出与成立条件。</span></p>\n' +
+    '<h3>📊 关键实验与证据摘录</h3><p><span style="color:#596b72;">拖入或记录关键图表、对照基线与反例边界。</span></p>\n' +
+    '<h2 style="color:#004d99;background-color:#e8f2fc;">🤔 个人总结</h2><hr />\n' +
+    '<h3>💭 启发与疑问</h3><p><span style="color:#596b72;">可复用的思路、尚未信服之处或迁移条件。</span></p>\n' +
+    '<h3>➡️ 下一步</h3><p><span style="color:#596b72;">待追读的参考文献或待验证的实验。</span></p>\n',
+
+    '<h2 style="color:#103f35;background-color:#e6f4ee;">📜 综述核心</h2><hr />\n' +
+    '<h3>📌 定位、范围与分类维度</h3><p><span style="color:#596b72;">回答什么问题？覆盖范围与作者的分类依据是什么？</span></p>\n' +
+    '<h2 style="color:#125452;background-color:#e8f4f5;">🔬 技术路线与原始证据</h2><hr />\n' +
+    '<h3>🗂 主流路线与横向对比</h3><p><span style="color:#596b72;">代表作、核心假设、可比指标与结论冲突（关键数字回原文核对）。</span></p>\n' +
+    '<h3>🧩 研究空白</h3><p><span style="color:#596b72;">作者指出的局限与自己发现的遗漏。</span></p>\n' +
+    '<h2 style="color:#004d99;background-color:#e8f2fc;">🤔 个人总结</h2><hr />\n' +
+    '<h3>📚 追读清单与下一步</h3><p><span style="color:#596b72;">值得采用的路线、必读原始论文与优先验证的问题。</span></p>\n'
   ];
 
   function isValidPage(page, total) {
@@ -441,6 +510,55 @@
     return /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(uri.trim());
   }
 
+  function stripOuterMathDelimiters(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return '';
+    if (s.startsWith('$$') && s.endsWith('$$') && s.length > 4) {
+      const inner = s.slice(2, -2);
+      if (!inner.includes('$$')) return inner.trim();
+    }
+    if (s.startsWith('\\[') && s.endsWith('\\]') && s.length > 4) {
+      const inner = s.slice(2, -2);
+      if (!inner.includes('\\]')) return inner.trim();
+    }
+    if (s.startsWith('\\(') && s.endsWith('\\)') && s.length > 4) {
+      const inner = s.slice(2, -2);
+      if (!inner.includes('\\)')) return inner.trim();
+    }
+    if (s.startsWith('$') && s.endsWith('$') && !s.startsWith('$$') && s.length > 2) {
+      const inner = s.slice(1, -1);
+      if (!/(?<!\\)\$/.test(inner)) return inner.trim();
+    }
+    return s;
+  }
+
+  function renderFormulaBlock(rawFormula) {
+    const tex = stripOuterMathDelimiters(rawFormula);
+    if (!tex) return '';
+    const m = getMath();
+    if (m && typeof m.formatMathNode === 'function') {
+      const rendered = m.formatMathNode(tex, true);
+      if (!rendered) return '';
+      return wrapParagraphSafe(rendered);
+    }
+    const hasControl = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(tex);
+    const hasDollar = /(?<!\\)\$/.test(tex);
+    let depth = 0;
+    let balanced = true;
+    for (let i = 0; i < tex.length; i++) {
+      if (tex[i] === '\\') { i++; continue; }
+      if (tex[i] === '{') depth++;
+      else if (tex[i] === '}') {
+        depth--;
+        if (depth < 0) { balanced = false; break; }
+      }
+    }
+    if (!hasControl && !hasDollar && balanced && depth === 0 && tex.length <= 600) {
+      return '<pre class="math">$$' + esc(tex) + '$$</pre>';
+    }
+    return '<p>' + esc(tex) + '</p>';
+  }
+
   function renderVisualItem(item, pdf, lib, total, opts) {
     if (!item || typeof item !== 'object' || !str(item.label)) return '';
     const hasReading = str(item.reading);
@@ -448,14 +566,18 @@
     const hasSupports = str(item.supports);
     const hasStructured = hasReading || hasNumbers || hasSupports;
     const hasWhy = str(item.why);
-    if (!hasStructured && !hasWhy) return '';
+    const hasFormula = str(item.formula);
+    if (!hasStructured && !hasWhy && !hasFormula) return '';
 
     const options = opts && typeof opts === 'object' ? opts : {};
     const kindLabel = resolveVisualKindLabel(item.kind);
+    const rawKind = str(item.kind) ? item.kind.trim().toLowerCase() : '';
+    const isMathKind = rawKind === 'equation' || rawKind === 'derivation' || kindLabel === '公式' || kindLabel === '推导';
     const kindBadge = kindLabel
-      ? '<span style="display:inline-block;background-color:#eef4f6;color:#2b5360;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:4px;">' + esc(kindLabel) + '</span>'
+      ? '<span style="display:inline-block;background-color:#eef4f6;color:#2b5360;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:2px;">' + esc(kindLabel) + '</span> '
       : '';
     const linksHtml = renderTargetLinks(item, pdf, lib, total);
+    const formulaHtml = hasFormula ? renderFormulaBlock(item.formula) : '';
 
     const lines = [];
     if (hasStructured) {
@@ -467,9 +589,15 @@
           lines.push(formatInline(item.why.trim()));
         }
       }
-      if (hasReading) lines.push('<strong>读法/变量：</strong>' + formatInline(item.reading.trim()));
-      if (hasNumbers) lines.push('<strong>关键数据：</strong>' + formatInline(item.numbers.trim()));
-      if (hasSupports) lines.push('<strong>支持结论：</strong>' + formatInline(item.supports.trim()));
+      if (isMathKind) {
+        if (hasReading) lines.push('<strong>变量与含义</strong>：' + formatInline(item.reading.trim()));
+        if (hasNumbers) lines.push('<strong>条件与参数</strong>：' + formatInline(item.numbers.trim()));
+        if (hasSupports) lines.push('<strong>作用与边界</strong>：' + formatInline(item.supports.trim()));
+      } else {
+        if (hasReading) lines.push('<strong>读法</strong>：' + formatInline(item.reading.trim()));
+        if (hasNumbers) lines.push('<strong>关键数据</strong>：' + formatInline(item.numbers.trim()));
+        if (hasSupports) lines.push('<strong>结论与边界</strong>：' + formatInline(item.supports.trim()));
+      }
     } else if (hasWhy) {
       lines.push(formatInline(item.why.trim()));
     }
@@ -496,11 +624,14 @@
         '<small style="color:#516865;">' + esc(caption) + '</small></p>';
     }
 
+    const headHtml = kindBadge + linksHtml + '　<strong>' + formatInline(item.label.trim()) + '</strong>';
+    if (formulaHtml) {
+      const bodyHtml = lines.length ? wrapParagraphSafe(lines.join('<br />')) : '';
+      return '<li>' + wrapParagraphSafe(headHtml) + formulaHtml + bodyHtml + cropHtml + '</li>';
+    }
+
     return '<li>' +
-      wrapParagraphSafe(
-        kindBadge + linksHtml + '　<strong>' + formatInline(item.label.trim()) + '</strong>' +
-        (lines.length ? '<br />' + lines.join('<br />') : '')
-      ) +
+      wrapParagraphSafe(headHtml + (lines.length ? '<br />' + lines.join('<br />') : '')) +
       cropHtml + '</li>';
   }
 
@@ -624,7 +755,7 @@
         if (str(ai.focus)) {
           const typeLabel = resolvePaperTypeLabel(ai.paperType);
           const badge = typeLabel
-            ? '<span style="display:inline-block;background-color:#e9e1f7;color:#513975;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:6px;">' + esc(typeLabel) + '</span>'
+            ? '<span style="display:inline-block;background-color:#e9e1f7;color:#513975;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:2px;">' + esc(typeLabel) + '</span> '
             : '';
           sections.push(
             '<blockquote><strong>' + (review ? '综述定位' : '论文定位') + '</strong>　' + badge + formatInline(ai.focus.trim()) + '</blockquote>'
@@ -848,10 +979,11 @@
     addRow('建卡', esc([new Date().toLocaleDateString(), ...stateTags, annCount ? annCount + ' 条文字标注' : ''].filter(Boolean).join('　·　')));
 
     const original = (zh && abs && zh !== abs)
-      ? '<h3 style="color:#436363;">📄 摘要原文</h3>' + renderParagraphs(abs, false)
+      ? '<h2 style="color:#436363;background-color:#eef3f3;">📄 摘要原文</h2><hr />' + renderParagraphs(abs, false)
       : '';
 
-    return s + '</tbody></table>' + guide + hands[review ? 1 : 0] + original;
+    const handTemplates = settings['手写区模板'] === '完整' ? hands : compactHands;
+    return s + '</tbody></table>' + guide + handTemplates[review ? 1 : 0] + original;
   }
 
   function isWrappedSchemaV9(s) {
@@ -885,6 +1017,7 @@
 
   const api = {
     hands,
+    compactHands,
     PAPER_TYPE_LABELS,
     renderTargetLinks,
     renderStructure,

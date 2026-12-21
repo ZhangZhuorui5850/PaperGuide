@@ -2418,7 +2418,7 @@ async function runScenario15() {
   assert.ok(html.includes('<span class="math">$f(x) = ax + b$</span>'), '\\(...\\) must emit native <span class="math">');
   assert.ok(html.includes('<span class="math">$L^2$</span>'), 'Simple superscript math must emit native <span class="math">');
   assert.ok(html.includes('<pre class="math">$$'), 'Block $$...$$ / \\[...\\] must emit native <pre class="math">');
-  assert.ok(html.includes('\\mathcal{L}(\\theta) = MSE_u + MSE_f'), '\\[...\\] block math content must be preserved');
+  assert.ok(html.includes('\\mathcal{L}(\\theta) = \\mathrm{MSE}_u + \\mathrm{MSE}_f'), '\\[...\\] block math content must normalize MSE to \\mathrm{MSE}');
   assert.equal(/<p[^>]*>\s*<pre class="math">/i.test(html), false, 'Must not nest <pre class="math"> directly inside <p>');
   assert.ok(html.includes('$100'), 'Currency $100 must remain plain text');
   assert.equal(html.includes('<span class="math">$100'), false, 'Currency must never become math node');
@@ -2684,6 +2684,169 @@ async function runScenario17() {
   console.log('  PASS: Scenario 17');
 }
 
+// =========================================================================
+// Scenario 18: PG-004 Real Raissi 0.3.0 Cache Offline Relayout & v3 Formula Polish
+// =========================================================================
+async function runScenario18() {
+  console.log('Scenario 18: PG-004 Raissi 0.3.0 cache offline relayout polish, v3 formula block & CommonMark guard');
+  const h = createHarness();
+  const pages = makeRaissiPages();
+  const { item, pdf } = h.addPaper({
+    key: 'ITEM1801',
+    pdfKey: 'PDF18001',
+    title: 'Physics-informed neural networks: A deep learning framework for solving forward and inverse problems involving nonlinear partial differential equations',
+    abstractNote: 'We introduce physics-informed neural networks for forward and inverse PDE problems.',
+    pages,
+  });
+
+  // 1. Simulate an existing 0.3.0 (promptVersion=2) cache saved in index.json with real exported blemishes
+  const cfgV3 = h.ctx.config(h.ctx.defaults, false);
+  const fp = await h.ctx.targetFile(pdf);
+  const legacyDigest = 'legacy030raissidigest00001111222233334444555566667777888899990000';
+  const legacyRecord = {
+    cacheVersion: 2,
+    promptVersion: 2,
+    digest: legacyDigest,
+    model: 'deepseek-flash',
+    provider: 'DeepSeek',
+    itemKey: item.key,
+    pdfKey: pdf.key,
+    review: false,
+    parts: 1,
+    count: pages.length,
+    quality: '',
+    fingerprint: fp,
+    pageTexts: pages,
+    updatedAt: '2026-12-20T05:00:00.000Z',
+    result: {
+      paperType: '数值计算 + 机器学习',
+      title: '物理信息神经网络',
+      abstract: '我们用 1%的数据在 $MSE=MSE_u+MSE_f$ 下求解，误差 $6.7\\mathrm{e}{-4}$，复数幅值 $Re^{i\\theta}$ 保持不变。',
+      focus: '本文求解非线性 PDE 正反问题，误差可至 $1.2\\mathrm{e}{+0}$ 或 $6.7\\mathrm{e}{-4}$。',
+      mechanism: '构造残差 $f:=u_t+\\mathcal{N}[u]$ 与损失 $MSE_u+MSE_f$，对 10%噪声稳健。',
+      features: [
+        '[作者主张] 物理残差 $MSE_f$ 起到正则化作用。',
+        '[实验观测] 仅用 1%的数据即可重建流场。',
+        '[AI 推断] 缺少全局收敛证明。',
+      ],
+      route: [
+        {
+          page: 15,
+          label: 'Table A.1',
+          anchor: 'Table A.1',
+          why: '这有助于判断作者“数据高效”主张的适用条件与不确定性（见下方图表公式详析）',
+        },
+      ],
+      visuals: [
+        {
+          kind: 'table',
+          page: 15,
+          label: 'Table A.1',
+          anchor: 'Table A.1',
+          why: '配点敏感性测试',
+          reading: '上图展示不同 $N_u$ 与 $N_f$ 的相对 $L^2$ 误差。',
+          numbers: '$N_u=100, N_f=10000$ 误差 $6.7\\mathrm{e}{-4}$',
+          supports: '展示配点数量对误差的非单调影响。',
+        },
+      ],
+      questions: ['残差权重如何设定？'],
+      limits: '高维配点数增长较快。',
+    },
+  };
+  await h.IOUtils.writeUTF8(h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', legacyDigest + '.json'), JSON.stringify(legacyRecord));
+  await h.IOUtils.writeUTF8(
+    h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'index.json'),
+    JSON.stringify({
+      [`${item.libraryID}:${item.key}:${pdf.key}:0`]: {
+        digest: legacyDigest,
+        fingerprint: fp,
+        updatedAt: legacyRecord.updatedAt,
+        model: 'deepseek-flash',
+        provider: 'DeepSeek',
+        cacheVersion: 2,
+      },
+    })
+  );
+
+  // Offline relayout hits index.json with 0 network calls and fixes rendering immediately
+  const relayoutRec = await h.ctx.offlineRelayout(null, item, pdf, cfgV3, null);
+  assert.equal(relayoutRec.offlineRelayout, true);
+  assert.equal(relayoutRec.result.paperType, 'interdisciplinary', 'Compound type must normalize to interdisciplinary');
+  assert.equal(
+    /^这有助于/.test(relayoutRec.result.route[0].why),
+    false,
+    'Dangling half-sentence from 0.3.0 cache must be cleaned during upgradeCacheRecord'
+  );
+
+  const relayoutHtml = await h.ctx.render(item, pdf, false, relayoutRec, cfgV3.settings);
+  // Zero CommonMark §6.2 right-flanking conflict (prevents &#x4E0A; in Zotero Markdown export)
+  assert.equal(
+    /<strong>[^<]*[：:)\]】〕»”’]<\/strong>[\u4e00-\u9fffA-Za-z0-9]/.test(relayoutHtml),
+    false,
+    'Must not emit CommonMark right-flanking conflict that causes &#xXXXX; entities'
+  );
+  assert.ok(relayoutHtml.includes('<strong>读法</strong>：'), 'Colon must sit outside <strong>');
+  assert.ok(relayoutHtml.includes('<strong>结论与边界</strong>：'), 'Figure/table label must use 结论与边界');
+  assert.ok(relayoutHtml.includes('\\mathrm{MSE}_u'), '$MSE_u$ must render upright \\mathrm{MSE}_u');
+  assert.ok(relayoutHtml.includes('6.7 \\times 10^{-4}'), '6.7\\mathrm{e}{-4} must prettify to 6.7 \\times 10^{-4}');
+  assert.ok(relayoutHtml.includes('$Re^{i\\theta}$'), 'Complex amplitude $Re^{i\\theta}$ must NOT be rewritten to \\mathrm{Re}');
+  assert.ok(relayoutHtml.includes('1% 的'), 'Percent before CJK must gain a space');
+  assert.ok(relayoutHtml.includes('10% 噪声'), 'Percent before CJK must gain a space');
+  assert.ok(relayoutHtml.includes('〔作者主张〕'), 'Epistemic tags must render as clean soft badges without \\[ noise');
+  assert.ok(relayoutHtml.includes('〔实验观测〕'));
+  assert.ok(relayoutHtml.includes('〔AI 推断〕'));
+  assert.ok(/<h2[^>]*>📄 摘要原文<\/h2>/.test(relayoutHtml), 'Original abstract must be an independent <h2>');
+  assert.equal(relayoutHtml.includes('<h3>📄 摘要原文</h3>'), false);
+  // Compact hands by default (fewer h3 headings than full 15-heading template)
+  const compactH3Count = (relayoutHtml.match(/<h3\b/gi) || []).length;
+  const fullSettings = { ...cfgV3.settings, 手写区模板: '完整' };
+  const fullHtml = await h.ctx.render(item, pdf, false, relayoutRec, fullSettings);
+  const fullH3Count = (fullHtml.match(/<h3\b/gi) || []).length;
+  assert.ok(compactH3Count < fullH3Count, `Compact hands (${compactH3Count} h3) must be trimmer than full (${fullH3Count} h3)`);
+
+  // 2. Verify v3 fresh generation with dedicated equation visual + standalone formula block
+  let calls = 0;
+  const v3Rec = await h.ctx.analyze(null, item, pdf, cfgV3, true, null, async (_c, _k, _sys, _content, usage) => {
+    calls++;
+    usage.push(2000);
+    return {
+      paperType: 'interdisciplinary',
+      title: '物理信息神经网络（v3）',
+      abstract: '我们提出物理信息神经网络（Physics-Informed Neural Networks, PINN）。',
+      focus: '以偏微分方程残差作为软约束。',
+      mechanism: '采用光滑激活函数保证高阶自动微分不消失。',
+      features: ['[作者主张] 少数据下嵌入物理约束。'],
+      route: [{ page: 3, label: '3.1 Continuous time models', anchor: '3.1. Continuous time models', why: '先看连续时间残差与损失构造。' }],
+      visuals: [
+        {
+          kind: 'equation',
+          page: 3,
+          label: '式 (3)–(4) 连续时间损失函数',
+          anchor: '(3)–(4)',
+          formula: 'MSE = MSE_u + MSE_f',
+          why: '定义连续时间 PINN 的总训练目标',
+          reading: '$MSE_u$ 约束初边值观测，$MSE_f$ 约束配点残差。',
+          numbers: '配点数 $N_f=10000$，雷诺数 $Re = 100$',
+          supports: '两项等权相加缺少自适应平衡，在刚性方程中可能失衡。',
+        },
+      ],
+      questions: ['如何自适应平衡两项损失？'],
+      limits: '高维配点数增长过快。',
+    };
+  });
+  assert.equal(calls, 1);
+  assert.equal(v3Rec.result.visuals[0].formula, 'MSE = MSE_u + MSE_f');
+  const v3Html = await h.ctx.render(item, pdf, false, v3Rec, cfgV3.settings);
+  assert.ok(v3Html.includes('<pre class="math">$$\\mathrm{MSE} = \\mathrm{MSE}_u + \\mathrm{MSE}_f$$</pre>'), 'Equation formula must render as standalone block <pre class="math"> with upright \\mathrm{MSE}');
+  assert.ok(v3Html.includes('<strong>变量与含义</strong>：'), 'Equation item must use equation-specific sublabels');
+  assert.ok(v3Html.includes('<strong>条件与参数</strong>：'));
+  assert.ok(v3Html.includes('<strong>作用与边界</strong>：'));
+  assert.ok(v3Html.includes('\\mathrm{Re} = 100'), 'Dimensionless Re = 100 must render upright \\mathrm{Re}');
+  assert.equal(/<p\b[^>]*>(?:(?!<\/p>).)*<pre class="math">/is.test(v3Html), false, 'Formula <pre class="math"> must never nest inside <p>');
+
+  console.log('  PASS: Scenario 18');
+}
+
 (async () => {
   await runScenario1And2();
   await runScenario3();
@@ -2701,7 +2864,8 @@ async function runScenario17() {
   await runScenario15();
   await runScenario16();
   await runScenario17();
-  console.log('workflow-test: ALL 17 scenarios passed!');
+  await runScenario18();
+  console.log('workflow-test: ALL 18 scenarios passed!');
 })().catch(err => {
   console.error('workflow-test FAILED:', err);
   process.exitCode = 1;

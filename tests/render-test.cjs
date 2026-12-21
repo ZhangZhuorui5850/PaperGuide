@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const Render = require('../src/lib/render.js');
 const {
   hands,
+  compactHands,
   PAPER_TYPE_LABELS,
   renderTargetLinks,
   renderStructure,
@@ -15,6 +16,8 @@ const {
   renderNoteHTML,
   prepareNoteForZotero
 } = Render;
+
+const COMMONMARK_RIGHT_FLANKING_RE = /<strong>[^<]*[：:)\]】〕»”’]<\/strong>[\u4e00-\u9fffA-Za-z0-9]/;
 
 function makeMockEnv(overrides = {}) {
   const fields = Object.assign({
@@ -254,10 +257,20 @@ async function testFullV2PaperNote() {
   assert(!html.includes('?page=18'), 'ambiguous item must NOT emit open-pdf link');
   assert(html.includes('待核对（缺原文短引）'), 'anchorMissing item must say 待核对（缺原文短引）');
 
-  // Structured visuals sub-lines
-  assert(html.includes('<strong>读法/变量：</strong>'), 'reading sub-line should render');
-  assert(html.includes('<strong>关键数据：</strong>'), 'numbers sub-line should render');
-  assert(html.includes('<strong>支持结论：</strong>'), 'supports sub-line should render');
+  // Structured visuals sub-lines: split by kind (equation vs figure) with colon outside <strong>
+  assert(html.includes('<strong>变量与含义</strong>：'), 'equation reading sub-line should render 变量与含义 with colon outside <strong>');
+  assert(html.includes('<strong>条件与参数</strong>：'), 'equation numbers sub-line should render 条件与参数 with colon outside <strong>');
+  assert(html.includes('<strong>作用与边界</strong>：'), 'equation supports sub-line should render 作用与边界 with colon outside <strong>');
+  assert(html.includes('<strong>读法</strong>：'), 'figure reading sub-line should render 读法 with colon outside <strong>');
+  assert(html.includes('<strong>关键数据</strong>：'), 'figure numbers sub-line should render 关键数据 with colon outside <strong>');
+  assert(html.includes('<strong>结论与边界</strong>：'), 'figure supports sub-line should render 结论与边界 with colon outside <strong>');
+  assert(!html.includes('<strong>读法/变量：</strong>') && !html.includes('<strong>支持结论：</strong>'), 'legacy colon-inside-strong labels must be removed');
+  assert(!COMMONMARK_RIGHT_FLANKING_RE.test(html), 'full paper HTML must never trigger CommonMark §6.2 right-flanking entity escape');
+
+  // Badge trailing spaces (prevent Zotero/Markdown adhesion)
+  assert(html.includes('margin-right:2px;">数值计算</span> 提出'), 'paperType badge must be followed by an explicit ASCII space');
+  assert(html.includes('margin-right:2px;">公式</span> <a href='), 'equation kindBadge must be followed by an explicit ASCII space');
+  assert(html.includes('margin-right:2px;">图</span> <a href='), 'figure kindBadge must be followed by an explicit ASCII space');
 
   // Embedded crop appears ONLY for verified visual when 嵌入关键原图=开启
   assert(html.includes('src="' + VALID_TINY_PNG_URI + '"'), 'verified visual with clip should render img');
@@ -294,15 +307,33 @@ async function testFullV2PaperNote() {
   assert(html.includes('模块刷新：图表公式、译文'), 'partial module notice should appear in footer');
   assert(html.includes('页码链接仅表示原文位置匹配，推导与结论请回原文核对'), 'honesty disclaimer should appear in footer');
 
-  // Original abstract preserved at bottom
-  assert(html.includes('📄 摘要原文'), 'original abstract should be preserved');
+  // Original abstract preserved at bottom as independent <h2> (sibling of 个人总结, not nested under it)
+  assert(html.includes('<h2 style="color:#436363;background-color:#eef3f3;">📄 摘要原文</h2><hr />'), 'original abstract must be promoted to independent <h2>');
+  assert(!html.includes('<h3 style="color:#436363;">📄 摘要原文</h3>'), 'original abstract must no longer be <h3>');
   assert(html.indexOf('📄 摘要原文') > html.indexOf('研究核心'), 'original abstract should be at the bottom');
 
-  // Handwritten section checks
-  assert(!hands[0].includes('<p>　</p>'), 'paper handwritten section must not have redundant <p>　</p> spacers');
-  assert(!hands[1].includes('<p>　</p>'), 'review handwritten section must not have redundant <p>　</p> spacers');
-  assert(!hands[0].includes('PINN') && !hands[0].includes('Burgers'), 'handwritten section must never contain AI conclusions');
+  // Handwritten section checks (default compact vs explicit full)
+  assert(!hands[0].includes('<p>　</p>'), 'full paper handwritten section must not have redundant <p>　</p> spacers');
+  assert(!hands[1].includes('<p>　</p>'), 'full review handwritten section must not have redundant <p>　</p> spacers');
+  assert(!compactHands[0].includes('<p>　</p>'), 'compact paper handwritten section must not have redundant <p>　</p> spacers');
+  assert(!compactHands[1].includes('<p>　</p>'), 'compact review handwritten section must not have redundant <p>　</p> spacers');
+  assert(!hands[0].includes('PINN') && !hands[0].includes('Burgers'), 'full handwritten section must never contain AI conclusions');
+  assert(!compactHands[0].includes('PINN') && !compactHands[0].includes('Burgers'), 'compact handwritten section must never contain AI conclusions');
   assert(html.includes('📜 研究核心') && html.includes('🔬 研究内容') && html.includes('🤔 个人总结'), 'paper handwritten headings preserved');
+  assert(html.includes('一句话定位与问题') && !html.includes('🔖 阅读决策'), 'default handwritten template must use compactHands');
+
+  const htmlFullHands = await renderNoteHTML({
+    topItem,
+    pdf,
+    review: false,
+    record,
+    settings: Object.assign({}, settings, { '手写区模板': '完整' }),
+    Zotero
+  });
+  assert(htmlFullHands.includes('🔖 阅读决策') && htmlFullHands.includes('💧 数据'), '手写区模板=完整 must render full hands template');
+  const compactH3Count = (compactHands[0].match(/<h3>/g) || []).length;
+  const fullH3Count = (hands[0].match(/<h3>/g) || []).length;
+  assert(compactH3Count >= 5 && compactH3Count <= 6 && fullH3Count === 15, 'compact paper hands should have 5-6 h3 sections while full has 15');
 
   // Positional signature matches context signature
   const htmlPos = await renderNoteHTML(topItem, pdf, false, record, settings, Zotero);
@@ -669,10 +700,166 @@ function testZoteroSubScriptLoading() {
   const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'render.js'), 'utf8');
   vm.runInNewContext(code, sandbox);
   assert(sandbox.PG_Render, 'globalThis.PG_Render must be exported in Zotero loadSubScript env');
-  for (const key of ['hands', 'PAPER_TYPE_LABELS', 'renderTargetLinks', 'renderStructure', 'renderVisualItem', 'renderNoteHTML', 'prepareNoteForZotero']) {
+  for (const key of ['hands', 'compactHands', 'PAPER_TYPE_LABELS', 'renderTargetLinks', 'renderStructure', 'renderVisualItem', 'renderNoteHTML', 'prepareNoteForZotero']) {
     assert(key in sandbox.PG_Render, 'missing export ' + key);
   }
   assert.equal(PAPER_TYPE_LABELS.numerical, '数值计算');
+}
+
+async function testPG004PolishFeatures() {
+  const { topItem, pdf, Zotero } = makeMockEnv();
+
+  // 1. Visual formula block: bare LaTeX, $$...$$, \[...\], $...$, ordering, no <p><pre> nesting, malformed downgrade, XSS
+  const eqHtml = renderVisualItem({
+    kind: 'equation',
+    label: '式 (3) 连续时间损失',
+    formula: '$$MSE = MSE_u + MSE_f$$',
+    reading: '$MSE_u$ 约束观测点，$MSE_f$ 约束配点残差。',
+    numbers: '$N_u = 100$，$N_f = 10^4$。',
+    supports: '[实验观测]将物理残差耦合进监督损失。',
+    page: 3,
+    verified: true
+  }, pdf, 'library', 22);
+  assert(!/<p\b[^>]*>(?:(?!<\/p>).)*<pre class="math">/s.test(eqHtml), 'formula <pre class="math"> must never be nested inside <p>');
+  const idxHead = eqHtml.indexOf('式 (3) 连续时间损失');
+  const idxPre = eqHtml.indexOf('<pre class="math">');
+  const idxBody = eqHtml.indexOf('<strong>变量与含义</strong>：');
+  assert(idxHead > 0 && idxPre > idxHead && idxBody > idxPre, 'formula block must appear after title <p> and before body <p>');
+  assert(!eqHtml.includes('$$$$'), 'outer $$ delimiters must be stripped before formatting formula');
+
+  const eqBracketHtml = renderVisualItem({
+    kind: 'derivation',
+    label: '式 (7) RK 阶段',
+    formula: '\\[u^{n+c_i} = u^n - \\Delta t \\sum_{j=1}^q a_{ij} \\mathcal{N}[u^{n+c_j}]\\]',
+    reading: '离散隐式阶段更新。',
+    page: 5,
+    verified: true
+  }, pdf, 'library', 22);
+  assert(eqBracketHtml.includes('<pre class="math">$$u^{n+c_i} = u^n'), '\\[...\\] outer delimiters should be stripped cleanly');
+  assert(eqBracketHtml.includes('<strong>变量与含义</strong>：'), 'derivation kind should use equation sub-labels');
+
+  const eqInlineDollarHtml = renderVisualItem({
+    kind: 'equation',
+    label: '式 (1) 仅公式项',
+    formula: '$u_t + \\mathcal{N}[u] = 0$',
+    page: 2,
+    verified: true
+  }, pdf, 'library', 22);
+  assert(eqInlineDollarHtml.includes('<pre class="math">$$u_t + \\mathcal{N}[u] = 0$$</pre>'), 'formula-only visual item must render');
+
+  // Malformed formula must safely downgrade without <pre class="math"> and prevent XSS
+  const badFormulaHtml = renderVisualItem({
+    kind: 'equation',
+    label: '畸形公式测试',
+    formula: '\\frac{a}{<script>alert(1)</script><img src=x onerror=alert(2)>',
+    reading: '应安全降级。',
+    page: 4,
+    verified: true
+  }, pdf, 'library', 22);
+  assert(!badFormulaHtml.includes('<pre class="math">'), 'malformed LaTeX formula must downgrade instead of emitting <pre class="math">');
+  assert(!badFormulaHtml.includes('<script>') && !badFormulaHtml.includes('<img src=x'), 'XSS in malformed formula must be escaped');
+  assert(badFormulaHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'escaped script payload preserved safely');
+
+  const validFormulaXss = renderVisualItem({
+    kind: 'equation',
+    label: '合法结构含标签字符测试',
+    formula: 'x < y <script>alert(9)</script>',
+    reading: '测试尖括号转义。',
+    page: 4,
+    verified: true
+  }, pdf, 'library', 22);
+  assert(!validFormulaXss.includes('<script>'), 'raw <script> must never appear inside formula block');
+  assert(validFormulaXss.includes('&lt;script&gt;alert(9)&lt;/script&gt;'), 'formula block must HTML-escape angle brackets');
+
+  // 2. Evidence badges + CommonMark bold colon & closing-punctuation guard + math-node preservation
+  const record = {
+    model: 'deepseek-flash',
+    provider: 'DeepSeek',
+    count: 10,
+    parts: 1,
+    result: {
+      title: '证据徽章与导出安全测试',
+      abstract: '测试中文摘要。',
+      paperType: 'interdisciplinary',
+      focus: '[作者主张]将物理先验融入网络，**核心思路：**通过自动微分约束残差，**Note:**兼顾跨学科建模。',
+      mechanism: '**物理信息神经网络（PINN）**提出联合损失；[实验观测]在 1% 噪声下仍稳定；**[AI 推断]**高维场景可能受限；[AI推断]亦兼容无空格写法。',
+      features: [
+        '数学节点内保留原样：$x_{[作者主张]} + y$ 不应被替换为徽章。',
+        '**边界条件：**仅在二维算例验证。'
+      ],
+      terms: [],
+      route: [],
+      visuals: [
+        {
+          kind: 'table',
+          label: 'Table 1 误差表',
+          reading: '对比不同层数误差。',
+          numbers: 'L2 误差 6.7e-4。',
+          supports: '[实验观测]加深网络并非单调改进。',
+          page: 6,
+          verified: true
+        }
+      ],
+      questions: [],
+      limits: '[AI 推断]高雷诺数湍流尚未验证。'
+    }
+  };
+
+  const noteHtml = await renderNoteHTML({ topItem, pdf, review: false, record, settings: {}, Zotero });
+
+  // Soft evidence badges with tortoise-shell brackets and NO <strong> wrapping
+  assert(
+    noteHtml.includes('<span style="display:inline-block;background-color:#f5f0e6;color:#6e5220;padding:0 5px;border-radius:3px;font-size:12px;">〔作者主张〕</span>'),
+    '[作者主张] must render as soft amber badge'
+  );
+  assert(
+    noteHtml.includes('<span style="display:inline-block;background-color:#e6f4ee;color:#1b5e43;padding:0 5px;border-radius:3px;font-size:12px;">〔实验观测〕</span>'),
+    '[实验观测] must render as soft green badge'
+  );
+  assert(
+    noteHtml.includes('<span style="display:inline-block;background-color:#efeaf8;color:#513975;padding:0 5px;border-radius:3px;font-size:12px;">〔AI 推断〕</span>'),
+    '[AI 推断] and [AI推断] must render as soft purple badge'
+  );
+  assert(!noteHtml.includes('<strong>〔') && !noteHtml.includes('<strong>['), 'evidence badges must never be wrapped in <strong>');
+  assert(!noteHtml.includes('[作者主张]将') && !noteHtml.includes('[实验观测]在') && !noteHtml.includes('[AI推断]亦'), 'raw bracket evidence tags in prose must be converted');
+
+  // Bold trailing colon moved outside <strong>
+  assert(noteHtml.includes('<strong>核心思路</strong>：通过'), 'full-width colon in **...：** must be moved outside </strong>');
+  assert(noteHtml.includes('<strong>Note</strong>:兼顾'), 'ASCII colon in **...:** must be moved outside </strong>');
+  assert(noteHtml.includes('<strong>边界条件</strong>：仅在'), 'feature bold colon must be moved outside </strong>');
+
+  // Verify render.js applyBoldSafe independently even when PG_Math does not transform **...**
+  const origMath = globalThis.PG_Math;
+  try {
+    globalThis.PG_Math = {
+      esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+      formatInline: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    };
+    const fallbackVis = renderVisualItem({
+      kind: 'figure',
+      label: 'Fig. X',
+      reading: '**坐标轴：**横轴时间，**Note:**纵轴误差；[作者主张]有效。',
+      page: 2,
+      verified: true
+    }, pdf, 'library', 22);
+    assert(fallbackVis.includes('<strong>坐标轴</strong>：横轴时间'), 'applyBoldSafe moves full-width colon outside </strong>');
+    assert(fallbackVis.includes('<strong>Note</strong>:纵轴误差'), 'applyBoldSafe moves ASCII colon outside </strong>');
+    assert(fallbackVis.includes('〔作者主张〕</span>有效'), 'evidence badge works without full PG_Math');
+    assert(!COMMONMARK_RIGHT_FLANKING_RE.test(fallbackVis), 'fallback visual passes CommonMark guard');
+  } finally {
+    if (origMath === undefined) delete globalThis.PG_Math;
+    else globalThis.PG_Math = origMath;
+  }
+
+  // Universal CommonMark §6.2 right-flanking guard across the entire rendered HTML
+  assert(!COMMONMARK_RIGHT_FLANKING_RE.test(noteHtml), 'entire rendered HTML must pass CommonMark §6.2 right-flanking guard');
+
+  // Review compact vs full hands toggle
+  const reviewCompactHtml = await renderNoteHTML({ topItem, pdf, review: true, record, settings: {}, Zotero });
+  const reviewFullHtml = await renderNoteHTML({ topItem, pdf, review: true, record, settings: { '手写区模板': '完整' }, Zotero });
+  assert(reviewCompactHtml.includes('定位、范围与分类维度') && !reviewCompactHtml.includes('① 路线与代表作'), 'default review note uses compactHands[1]');
+  assert(reviewFullHtml.includes('① 路线与代表作') && reviewFullHtml.includes('🧭 我的选题'), '手写区模板=完整 uses full review hands[1]');
+  assert(!COMMONMARK_RIGHT_FLANKING_RE.test(reviewCompactHtml) && !COMMONMARK_RIGHT_FLANKING_RE.test(reviewFullHtml), 'review HTML must pass CommonMark guard');
 }
 
 async function testRealMathRenderingInNote() {
@@ -731,7 +918,7 @@ async function testRealMathRenderingInNote() {
   assert(wrapped.includes('<span class="math">$u_t + u u_x = 0$</span>'), 'inline equation should be native math node');
   assert(wrapped.includes('<span class="math">$f(x) = ax + b$</span>'), 'inline function should be native math node');
   assert(wrapped.includes('<span class="math">$u(t, x)$</span>'), '\\(...\\) should emit native math node');
-  assert(wrapped.includes('<span class="math">$MSE_u$</span>'), '$MSE_u$ should emit native math node');
+  assert(wrapped.includes('<span class="math">$\\mathrm{MSE}_u$</span>'), '$MSE_u$ should emit romanized native math node');
   assert(wrapped.includes('<span class="math">$N_f = 10000$</span>'), '$N_f = 10000$ should emit native math node');
   assert(wrapped.includes('<span class="math">$L^2$</span>'), '$L^2$ should emit native math node');
   assert(wrapped.includes('<span class="math">$\\lambda_1$</span>'), '$\\lambda_1$ should emit native math node');
@@ -769,6 +956,7 @@ async function testRealMathRenderingInNote() {
   await testXSSResistance();
   await testPrepareNoteForZoteroAndMathHook();
   await testRealMathRenderingInNote();
+  await testPG004PolishFeatures();
   testZoteroSubScriptLoading();
   console.log('render tests OK');
 })().catch(err => {
