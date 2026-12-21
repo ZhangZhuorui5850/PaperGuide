@@ -1,0 +1,20 @@
+{
+  "addons": {
+    "paperguide@local.zotero": {
+      "updates": [
+        {
+          "version": "0.3.0",
+          "update_link": "https://github.com/OWNER/PaperGuide/releases/download/v0.3.0/PaperGuide-0.3.0.xpi",
+          "update_hash": "sha256:ddb95c83e1b414e7b59ba2ea13010b02f920f1be8977b1c96177afc5b199f2fb",
+          "update_info_url": "https://github.com/OWNER/PaperGuide/releases/tag/v0.3.0",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "10.0",
+              "strict_max_version": "10.*"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

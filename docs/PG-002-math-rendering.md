@@ -11,7 +11,7 @@
 结合当前基线代码排查，原因来自 3 处叠加：
 
 1. **预览窗口未接入 KaTeX 渲染**（[window.xhtml](../src/window.xhtml#L29-L30)）：预览窗口对 `<span class="math">` 和 `<pre class="math">` 仅设置了等宽字体样式，未调用 KaTeX（如复用 Zotero 10 内置 KaTeX 或轻量本地渲染），导致所有已生成的原生数学节点在预览窗里直接显示原始 `$...$` / `$$...$$` 英文代码，只有保存到 Zotero 子笔记后才由笔记编辑器渲染。
-2. **简单行内公式被主动降级为普通 HTML 文本**（[math.js](../src/lib/math.js#L193-L222)、[#L385-L388](file:///Users/zhangzhuorui/Code/mine/PaperGuide/src/lib/math.js#L385-L388)）：`tokenizeMathAndUrls()` 对 `$...$` 仅在命中 `isComplexLatex()`（含 `\frac`/`\sum`/`\partial` 等复杂命令或同时含上下标）时才输出 Zotero 原生公式节点 `<span class="math">`，其余简单公式（如 `$u_t + u u_x = 0$`、`$f(x) = ax + b$`、`$\alpha_1$`）走 `renderReadableMath()` 转为普通字体与 `<sub>`/`<sup>`，即便存入 Zotero 子笔记也不会以 KaTeX 标准数学字体渲染；此外尚未解析 `\(...\)` 与 `\[...\]` 定界符。
+2. **简单行内公式被主动降级为普通 HTML 文本**（[math.js](../src/lib/math.js#L193-L222)、[#L385-L388](../src/lib/math.js#L385-L388)）：`tokenizeMathAndUrls()` 对 `$...$` 仅在命中 `isComplexLatex()`（含 `\frac`/`\sum`/`\partial` 等复杂命令或同时含上下标）时才输出 Zotero 原生公式节点 `<span class="math">`，其余简单公式（如 `$u_t + u u_x = 0$`、`$f(x) = ax + b$`、`$\alpha_1$`）走 `renderReadableMath()` 转为普通字体与 `<sub>`/`<sup>`，即便存入 Zotero 子笔记也不会以 KaTeX 标准数学字体渲染；此外尚未解析 `\(...\)` 与 `\[...\]` 定界符。
 3. **提示词允许并默认示例纯文本/ASCII 写法**（[prompts.js](../src/lib/prompts.js#L105)）：公共格式规则写明“简单变量和上下标可使用 Unicode 或 ASCII 下标，复杂公式可使用行内 LaTeX”，未要求对关键方程与数学表达统一输出规范 LaTeX（`$...$` / `$$...$$`），导致模型常直接输出裸英文字母表达式。
 
 ## 范围与待定决策

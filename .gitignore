@@ -8,5 +8,7 @@
 __pycache__/
 node_modules/
 settings.json
+active-task.json
+history.json
 *.pending
 *.part
