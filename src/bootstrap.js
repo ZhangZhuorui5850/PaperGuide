@@ -20,6 +20,8 @@ var historyWriteChain = Promise.resolve();
 var currentTaskRun = null;
 var activeRunPromise = null;
 var notificationHook = null;
+var pendingConfirm = null;
+var modalPromptOpen = false;
 const inFlightCancellers = new Set();
 const recordedHistoryIds = new Set();
 
@@ -72,14 +74,122 @@ function getTaskManager() {
 }
 
 function resetTaskManager(opts) {
+  resolvePendingConfirm(false);
   currentTaskRun = null;
   activeRunPromise = null;
+  modalPromptOpen = false;
   inFlightCancellers.clear();
   recordedHistoryIds.clear();
   taskManager = globalThis.PG_Tasks
     ? globalThis.PG_Tasks.createTaskManager({ defaultTimeoutMs: REQUEST_TIMEOUT_MS, ...(opts || {}) })
     : null;
   return taskManager;
+}
+
+function hasInteractiveDialogUI() {
+  return Boolean(
+    typeof Zotero !== 'undefined' &&
+    typeof Zotero.getMainWindow === 'function' &&
+    typeof Zotero.getMainWindow()?.openDialog === 'function'
+  );
+}
+
+function getPendingConfirm() {
+  if (!pendingConfirm) return null;
+  return {
+    taskId: pendingConfirm.taskId,
+    title: pendingConfirm.title,
+    message: pendingConfirm.message,
+    calls: pendingConfirm.calls,
+    scope: pendingConfirm.scope,
+    okLabel: pendingConfirm.okLabel,
+    cancelLabel: pendingConfirm.cancelLabel,
+    itemTitle: pendingConfirm.itemTitle,
+  };
+}
+
+function resolvePendingConfirm(accepted, expectedTaskId = null) {
+  if (!pendingConfirm) return false;
+  if (expectedTaskId && pendingConfirm.taskId && pendingConfirm.taskId !== expectedTaskId) {
+    return false;
+  }
+  const current = pendingConfirm;
+  pendingConfirm = null;
+  if (typeof current.unsubCancel === 'function') {
+    try { current.unsubCancel(); } catch {}
+  }
+  try {
+    current.resolve(Boolean(accepted));
+  } catch {}
+  if (panel && !panel.closed && typeof panel.__pgSyncConfirm === 'function') {
+    try { panel.__pgSyncConfirm(); } catch {}
+  }
+  return true;
+}
+
+function requestNonModalConfirm({
+  taskCtx = null,
+  title = 'PaperGuide · 确认发送',
+  message = '',
+  calls = 1,
+  scope = '',
+  itemTitle = '',
+  okLabel = '确认发送',
+  cancelLabel = '取消（不发送）',
+}) {
+  const taskId = taskCtx?.taskId || null;
+  if (appQuitting || closed || taskCtx?.token?.cancelled) {
+    return Promise.resolve(false);
+  }
+  if (pendingConfirm) {
+    resolvePendingConfirm(false);
+  }
+  return new Promise(resolve => {
+    const entry = {
+      taskId,
+      title,
+      message,
+      calls,
+      scope,
+      itemTitle,
+      okLabel,
+      cancelLabel,
+      resolve,
+      unsubCancel: null,
+    };
+    pendingConfirm = entry;
+    if (taskCtx?.token && typeof taskCtx.token.onCancel === 'function') {
+      entry.unsubCancel = taskCtx.token.onCancel(() => {
+        resolvePendingConfirm(false, taskId);
+      });
+    }
+
+    if (panel && !panel.closed && typeof panel.__pgSyncConfirm === 'function') {
+      try { panel.__pgSyncConfirm(); } catch {}
+    }
+
+    const panelNotFront = Boolean(
+      !panel ||
+      panel.closed ||
+      (typeof Services !== 'undefined' && Services.focus && Services.focus.activeWindow !== panel)
+    );
+    if (panelNotFront && !appQuitting) {
+      showTaskProgressToast({
+        headline: 'PaperGuide · 请确认发送',
+        title: itemTitle || '当前文献',
+        description: '已读取 ' + (scope || '论文内容') + '，预计 ' + calls + ' 次请求，点击打开确认发送。',
+        icon: 'chrome://zotero/skin/tick.png',
+        closeMs: 10000,
+        onClick: () => openTaskCenter(),
+        payload: {
+          type: 'confirm',
+          taskId,
+          calls,
+          scope,
+        },
+      });
+    }
+  });
 }
 
 function setNotificationHook(fn) {
@@ -156,6 +266,9 @@ function getParentMenuLabel(task, queueLen = 0) {
   const T = M().tasks;
   const q = Number.isInteger(queueLen) && queueLen > 0 ? queueLen : 0;
   if (!T) return 'PaperGuide';
+  if (task && task.status === T.STATES.CONFIRMING) {
+    return q > 0 ? 'PaperGuide（待确认·排队 ' + q + '）' : 'PaperGuide（待确认）';
+  }
   if (task && T.isActive(task)) {
     return q > 0 ? 'PaperGuide（进行中·排队 ' + q + '）' : 'PaperGuide（进行中）';
   }
@@ -258,6 +371,7 @@ const quitObserver = {
         if (cancelQuit?.data) return;
       } catch {}
       if (!mgr || !mgr.isActive()) return;
+      if (modalPromptOpen) return;
       const t = mgr.getTask();
       const title = t?.itemTitle ? '《' + t.itemTitle + '》' : '当前文献';
       const win = (panel && !panel.closed) ? panel : Zotero.getMainWindow();
@@ -265,7 +379,13 @@ const quitObserver = {
         'PaperGuide 正在处理' + title + '，退出 Zotero 将中断当前任务。\n\n' +
         '已发送的请求仍可能产生计费；下次启动 Zotero 时将识别中断状态并提示可复用的本地批次，不会自动重发付费请求。\n\n' +
         '确认退出 Zotero？';
-      const allowQuit = Services.prompt.confirm(win, 'PaperGuide · 确认退出 Zotero', msg);
+      modalPromptOpen = true;
+      let allowQuit = true;
+      try {
+        allowQuit = Services.prompt.confirm(win, 'PaperGuide · 确认退出 Zotero', msg);
+      } finally {
+        modalPromptOpen = false;
+      }
       if (!allowQuit) {
         try {
           subject.QueryInterface(Components.interfaces.nsISupportsPRBool).data = true;
@@ -275,6 +395,7 @@ const quitObserver = {
     }
     if (topic === 'quit-application-granted' || topic === 'quit-application') {
       appQuitting = true;
+      resolvePendingConfirm(false);
       abortInFlightForQuit();
       if (panel && !panel.closed) {
         panel.__pgForceClosing = true;
@@ -360,6 +481,7 @@ async function startup({ rootURI }) {
 
 function shutdown() {
   closed = true;
+  resolvePendingConfirm(false);
   if (typeof Services !== 'undefined' && Services.obs && quitObserverRegistered) {
     for (const topic of QUIT_TOPICS) {
       try {
@@ -385,7 +507,18 @@ function shutdown() {
 
 async function documentOf(pdf) {
   let reader = Zotero.Reader._readers?.find(r => r.itemID === pdf.id && !r._isTabClosed);
-  if (!reader) reader = await Zotero.Reader.open(pdf.id, null, { openInBackground: true });
+  if (!reader) {
+    const win = typeof Zotero !== 'undefined' ? Zotero.getMainWindow?.() : null;
+    const prevTabID = win?.Zotero_Tabs?.selectedID;
+    const prevActive = typeof Services !== 'undefined' ? Services.focus?.activeWindow : null;
+    reader = await Zotero.Reader.open(pdf.id, null, { openInBackground: true });
+    if (prevTabID && win?.Zotero_Tabs?.selectedID && win.Zotero_Tabs.selectedID !== prevTabID) {
+      try { win.Zotero_Tabs.select(prevTabID); } catch {}
+    }
+    if (prevActive && !prevActive.closed && prevActive === panel) {
+      try { panel.focus(); } catch {}
+    }
+  }
   for (let i = 0; i < 250; i++) {
     if (!reader) reader = Zotero.Reader._readers?.find(r => r.itemID === pdf.id && !r._isTabClosed);
     const view = reader?._internalReader?._primaryView;
@@ -1947,6 +2080,26 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
       const ok = await taskCtx.confirmFn({ title: 'PaperGuide · 确认局部刷新', message: confirmText, calls, scope: scopeLabel });
       if (!ok) return null;
       live();
+    } else if (taskCtx?.useNonModalConfirm || (transport === request && hasInteractiveDialogUI())) {
+      let creds = null;
+      if (transport === request) {
+        creds = credentials(provider);
+        if (!creds.saved && !creds.legacy) {
+          throw Error('请点击阅读设置，先保存 ' + provider + ' API Key。');
+        }
+      }
+      const fullConfirmText = confirmText + (creds?.legacy ? '\n将使用原模板已保存的 DeepSeek 凭据。' : '');
+      const ok = await requestNonModalConfirm({
+        taskCtx,
+        title: 'PaperGuide · 确认局部刷新',
+        message: fullConfirmText,
+        calls,
+        scope: scopeLabel,
+        itemTitle: item.getField('title'),
+      });
+      if (!ok) return null;
+      live();
+      if (creds) key = (creds.saved || creds.legacy).password;
     } else if (transport === request) {
       const pWin = getPromptParentWindow(w);
       if (pWin && !pWin.closed && typeof pWin.focus === 'function') pWin.focus();
@@ -2202,6 +2355,26 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request, ta
       const ok = await taskCtx.confirmFn({ title: 'PaperGuide · 确认发送', message: confirmText, calls, scope: scopeLine });
       if (!ok) return null;
       live();
+    } else if (!recovered && (taskCtx?.useNonModalConfirm || (transport === request && hasInteractiveDialogUI()))) {
+      let creds = null;
+      if (transport === request) {
+        creds = credentials(provider);
+        if (!creds.saved && !creds.legacy) {
+          throw Error('请点击阅读设置，先保存 ' + provider + ' API Key。');
+        }
+      }
+      const fullConfirmText = confirmText + (creds?.legacy ? '\n将使用原模板已保存的 DeepSeek 凭据。' : '');
+      const ok = await requestNonModalConfirm({
+        taskCtx,
+        title: 'PaperGuide · 确认发送',
+        message: fullConfirmText,
+        calls,
+        scope: scopeLine,
+        itemTitle: item.getField('title'),
+      });
+      if (!ok) return null;
+      live();
+      if (creds) key = (creds.saved || creds.legacy).password;
     } else if (!recovered && transport === request) {
       const pWin = getPromptParentWindow(w);
       if (pWin && !pWin.closed && typeof pWin.focus === 'function') pWin.focus();
@@ -2554,6 +2727,7 @@ function runBackgroundTask(opts) {
     action,
     reuseParts: Boolean(o.reuseParts),
     preferPending: Boolean(o.preferPending),
+    useNonModalConfirm: Boolean(o.useNonModalConfirm),
     confirmFn: typeof o.confirmFn === 'function' ? o.confirmFn : null,
     persistSnapshot: () => persistActiveSnapshot(),
   };
@@ -2714,13 +2888,17 @@ function openTaskCenter() {
 
   if (panel && !panel.closed) {
     const sameItem = !task || panel.__pgItemID === targetItemID;
+    const inModal = Boolean(panel.windowUtils?.isInModalState?.() || modalPromptOpen);
     if (sameItem) {
-      if (typeof panel.__pgFocusTask === 'function') {
-        try { panel.__pgFocusTask(); } catch {}
+      if (!inModal) {
+        if (typeof panel.__pgFocusTask === 'function') {
+          try { panel.__pgFocusTask(); } catch {}
+        }
+        panel.focus();
       }
-      panel.focus();
       return;
     }
+    if (inModal) return;
     panel.__pgForceClosing = true;
     panel.close();
   }
@@ -2751,6 +2929,7 @@ function launch(action) {
       openTaskCenter();
       return;
     }
+    if (modalPromptOpen) return;
     const ps = Services.prompt;
     const pWin = (panel && !panel.closed) ? panel : win;
     const curTitle = activeTask?.itemTitle ? '《' + activeTask.itemTitle + '》' : '当前文献';
@@ -2762,18 +2941,24 @@ function launch(action) {
       (ps.BUTTON_POS_1 * ps.BUTTON_TITLE_IS_STRING) +
       (ps.BUTTON_POS_2 * ps.BUTTON_TITLE_IS_STRING) +
       ps.BUTTON_POS_0_DEFAULT;
-    const choice = ps.confirmEx(
-      pWin,
-      'PaperGuide · 任务进行中',
-      '当前正在处理' + curTitle + '。\n\n' +
-      '是否将' + nextTitle + '加入串行队列？队列任务会在前序任务结束后按序打开，联网发送前仍会弹窗确认范围与预计调用次数。',
-      flags,
-      '加入串行队列',
-      '查看当前任务',
-      '取消',
-      null,
-      { value: false }
-    );
+    let choice = 2;
+    modalPromptOpen = true;
+    try {
+      choice = ps.confirmEx(
+        pWin,
+        'PaperGuide · 任务进行中',
+        '当前正在处理' + curTitle + '。\n\n' +
+        '是否将' + nextTitle + '加入串行队列？队列任务会在前序任务结束后按序打开，联网发送前仍会提示确认范围与预计调用次数。',
+        flags,
+        '加入串行队列',
+        '查看当前任务',
+        '取消',
+        null,
+        { value: false }
+      );
+    } finally {
+      modalPromptOpen = false;
+    }
     if (choice === 0) {
       const res = enqueuePaperTask({ item, picked, action, manager: mgr });
       if (res.duplicate) {
@@ -2804,12 +2989,20 @@ function launch(action) {
   }
 
   if (panel && !panel.closed) {
+    if (modalPromptOpen || panel.windowUtils?.isInModalState?.()) return;
     panel.focus();
     if (action === 'settings') {
       panel.document.getElementById('settings')?.click();
       return;
     }
-    if (!Services.prompt.confirm(panel, 'PaperGuide', '关闭当前预览并重新打开？未保存的预览和设置将丢失。')) return;
+    let reopen = false;
+    modalPromptOpen = true;
+    try {
+      reopen = Services.prompt.confirm(panel, 'PaperGuide', '关闭当前预览并重新打开？未保存的预览和设置将丢失。');
+    } finally {
+      modalPromptOpen = false;
+    }
+    if (!reopen) return;
     panel.__pgForceClosing = true;
     panel.close();
   }
@@ -2866,9 +3059,10 @@ async function setup(w, item, picked, action, setupOpts = {}) {
   const confirmCloseIfActive = () => {
     if (w.__pgForceClosing || appQuitting) return true;
     if (!mgr || !mgr.isActive()) return true;
-    if (closePromptOpen) return false;
+    if (closePromptOpen || modalPromptOpen) return false;
     if (Date.now() - lastCancelCloseAt < 300) return false;
     closePromptOpen = true;
+    modalPromptOpen = true;
     try {
       const t = mgr.getTask();
       const title = t?.itemTitle ? '《' + t.itemTitle + '》' : '当前文献';
@@ -2899,6 +3093,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
         return true;
       }
       if (choice === 2) {
+        resolvePendingConfirm(false, t?.id);
         mgr.cancelTask(t?.id, '关闭窗口时取消任务');
         clearTaskSnapshot(t?.id);
         recordTaskHistory(mgr.getTask());
@@ -2908,6 +3103,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       return false;
     } finally {
       closePromptOpen = false;
+      modalPromptOpen = false;
     }
   };
 
@@ -3089,7 +3285,15 @@ async function setup(w, item, picked, action, setupOpts = {}) {
         '当前有未保存的已完成导读结果（' + prevTitle + '）。开始新任务将覆盖该会话结果。' +
         noCacheWarn +
         '\n\n确认继续开始新任务？';
-      if (!Services.prompt.confirm(w, 'PaperGuide · 覆盖未保存结果', confirmMsg)) {
+      if (modalPromptOpen) return;
+      let overwriteOk = false;
+      modalPromptOpen = true;
+      try {
+        overwriteOk = Services.prompt.confirm(w, 'PaperGuide · 覆盖未保存结果', confirmMsg);
+      } finally {
+        modalPromptOpen = false;
+      }
+      if (!overwriteOk) {
         return;
       }
     }
@@ -3278,6 +3482,35 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     $('historyList').replaceChildren(...rows);
   }
 
+  function syncConfirmUI(task) {
+    if (w.closed) return;
+    const box = $('confirmBox');
+    if (!box) return;
+    const pc = getPendingConfirm();
+    const t = task !== undefined ? task : (mgr ? mgr.getTask() : null);
+    const show = Boolean(pc && (!pc.taskId || !t || pc.taskId === t.id));
+    box.hidden = !show;
+    if (!show) return;
+    if ($('taskBar')) $('taskBar').hidden = false;
+    if ($('confirmTitle')) $('confirmTitle').textContent = pc.title || 'PaperGuide · 确认发送';
+    if ($('confirmBody')) $('confirmBody').textContent = pc.message || '';
+    if ($('confirmOk')) {
+      $('confirmOk').textContent = pc.okLabel || '确认发送';
+      $('confirmOk').disabled = false;
+    }
+    if ($('confirmCancel')) {
+      $('confirmCancel').textContent = pc.cancelLabel || '取消（不发送）';
+      $('confirmCancel').disabled = false;
+    }
+  }
+
+  w.__pgSyncConfirm = () => {
+    if (!w.closed) {
+      syncTaskUI();
+      syncConfirmUI();
+    }
+  };
+
   w.__pgRefreshHistory = () => {
     if (!w.closed && $('historyBox') && !$('historyBox').hidden) {
       refreshHistoryUI().catch(() => {});
@@ -3316,12 +3549,14 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       for (const b of ['taskBg', 'taskCancel', 'taskPreview', 'taskRetry', 'taskDismiss']) {
         if ($(b)) $(b).hidden = true;
       }
+      syncConfirmUI(null);
       syncQueueUI(null, false);
       if (!item) renderNoItemPlaceholder(null);
       return;
     }
 
     bar.hidden = false;
+    syncConfirmUI(task);
     syncQueueUI(task, active);
     const nowMs = Date.now();
     const elapsedMs = task.startedAt ? Math.max(0, (task.finishedAt || nowMs) - task.startedAt) : 0;
@@ -3493,9 +3728,29 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       setMode(false);
     }
     syncTaskUI();
+    syncConfirmUI(t);
+    if ($('main')) $('main').scrollTop = 0;
   };
 
   // Task center action button handlers
+  if ($('confirmOk')) {
+    $('confirmOk').onclick = () => {
+      const pc = getPendingConfirm();
+      if (!pc) return;
+      resolvePendingConfirm(true, pc.taskId);
+      syncTaskUI();
+    };
+  }
+
+  if ($('confirmCancel')) {
+    $('confirmCancel').onclick = () => {
+      const pc = getPendingConfirm();
+      if (!pc) return;
+      resolvePendingConfirm(false, pc.taskId);
+      syncTaskUI();
+    };
+  }
+
   $('taskBg').onclick = () => {
     const t = mgr?.getTask();
     if (!t || !T.isActive(t)) return;
@@ -3507,6 +3762,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
   $('taskCancel').onclick = () => {
     const t = mgr?.getTask();
     if (!t || !T.isActive(t)) return;
+    resolvePendingConfirm(false, t.id);
     mgr.cancelTask(t.id, '用户取消任务');
     clearTaskSnapshot(t.id);
     recordTaskHistory(mgr.getTask());
@@ -3588,12 +3844,19 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       if (!mgr || mgr.isActive() || mgr.getQueueLength() === 0) return;
       const cur = mgr.getTask();
       if (isBlockedByUnsavedNoCache(cur)) {
+        if (modalPromptOpen) return;
         const curTitle = cur?.itemTitle ? '《' + cur.itemTitle + '》' : '当前文献';
-        const ok = Services.prompt.confirm(
-          w,
-          'PaperGuide · 覆盖未保存结果',
-          '当前有未保存的已完成导读结果（' + curTitle + '），且已关闭本地缓存，覆盖后将无法找回。\n\n确认跳过保存并开始队列中的下一篇？'
-        );
+        let ok = false;
+        modalPromptOpen = true;
+        try {
+          ok = Services.prompt.confirm(
+            w,
+            'PaperGuide · 覆盖未保存结果',
+            '当前有未保存的已完成导读结果（' + curTitle + '），且已关闭本地缓存，覆盖后将无法找回。\n\n确认跳过保存并开始队列中的下一篇？'
+          );
+        } finally {
+          modalPromptOpen = false;
+        }
         if (!ok) return;
         advanceQueueIfReady({ force: true, manager: mgr });
         return;
@@ -3626,11 +3889,18 @@ async function setup(w, item, picked, action, setupOpts = {}) {
   }
   if ($('historyClear')) {
     $('historyClear').onclick = async () => {
-      const ok = Services.prompt.confirm(
-        w,
-        'PaperGuide · 清除任务历史',
-        '确定要永久清除全部本地任务历史吗？此操作不会删除 Zotero 笔记或已缓存导读。'
-      );
+      if (modalPromptOpen) return;
+      let ok = false;
+      modalPromptOpen = true;
+      try {
+        ok = Services.prompt.confirm(
+          w,
+          'PaperGuide · 清除任务历史',
+          '确定要永久清除全部本地任务历史吗？此操作不会删除 Zotero 笔记或已缓存导读。'
+        );
+      } finally {
+        modalPromptOpen = false;
+      }
       if (!ok) return;
       await clearTaskHistory();
       await refreshHistoryUI();

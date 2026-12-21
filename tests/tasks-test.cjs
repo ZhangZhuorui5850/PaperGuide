@@ -252,6 +252,7 @@ function testFormattingAndNoPercentOrEta() {
   assert.equal(mgr.getTask().totalPages, 15, 'Leaving extract phase must preserve totalPages');
   assert.equal(confirmSummary.includes('3 / 15 页'), false, 'Confirm summary must not show stale page progress: ' + confirmSummary);
   assert.equal(confirmMenu.includes('3/15 页'), false, 'Confirm menu must not show stale page progress: ' + confirmMenu);
+  assert.equal(confirmMenu.startsWith('待确认发送：'), true, 'Confirm menu must show 待确认发送： prefix: ' + confirmMenu);
   outputs.push(['confirm summary', confirmSummary]);
   outputs.push(['confirm menu', confirmMenu]);
 

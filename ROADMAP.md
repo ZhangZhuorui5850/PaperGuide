@@ -1,13 +1,14 @@
 # 阶段目标与验收清单
 
-当前版本 `0.3.1`（本机日常 Zotero 已安装并启用 `0.3.1`）。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md) 与 [PG-004](docs/PG-004-note-quality-and-math-polish.md) 全部功能代码、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
+当前版本 `0.3.2`（本机日常 Zotero 已安装并启用 `0.3.2`）。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
 
-## 任务管理、公式渲染与导读质量 · 0.2.1 / 0.3.0 / 0.3.1（已完成）
+## 任务管理、公式渲染与稳定性 · 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2（已完成）
 
 - [x] [PG-001 任务中心与关窗恢复（P0 单任务）](docs/PG-001-task-center.md) · 菜单实时状态与空闲提示、按页/请求等待诚实进度、关窗三选一（后台继续/返回/取消任务）、退出 Zotero 分离、`cancellerReceiver` 中止与迟到响应隔离、关闭缓存会话找回、异常退出重启识别中断与可复用批次。已于 `0.2.1` 交付。
 - [x] [PG-001 任务管理进阶（P1 队列、通知与本地历史）](docs/PG-001-task-center.md) · 多论文串行队列（防重、移除/清空、不覆盖未保存结果、绝不静默扣费）、Zotero 10 原生 `ProgressWindow` 后台完成通知、可关闭/可清除的脱敏本地历史 `history.json`（默认 30 条 / 30 天）。已于 `0.3.0` 交付。
 - [x] [PG-002 标准数学公式渲染（预览窗口与笔记一致）](docs/PG-002-math-rendering.md) · 预览窗口离线复用 Zotero 10 内置 KaTeX 0.16.22 与字体、扩大行内/块级公式原生 KaTeX 节点覆盖并支持 `\(...\)`/`\[...\]`、优化提示词公式规范、旧缓存离线重排 0 请求生效。已于 `0.3.0` 交付。
-- [x] [PG-004 导读内容深度、公式排版与导出体验优化](docs/PG-004-note-quality-and-math-polish.md) · 根治 Markdown 导出 `&#x` 实体、`$MSE_u$` 自动正体化与科学计数法美化、`%` 与徽章空格、`〔作者主张〕` 柔和徽章、防路线去重半截句、强制 `visuals` 含核心公式与 `formula` 独立块级展示、跨区块单主责去重、v3 提示词动态无损迁移、独立 `<h2>` 摘要原文与默认精简手写区。已于 `0.3.1` 交付并安装启用（18 场景离线回归 + 隔离 Zotero 10 真机验证通过）。
+- [x] [PG-004 导读内容深度、公式排版与导出体验优化](docs/PG-004-note-quality-and-math-polish.md) · 根治 Markdown 导出 `&#x` 实体、`$MSE_u$` 自动正体化与科学计数法美化、`%` 与徽章空格、`〔作者主张〕` 柔和徽章、防路线去重半截句、强制 `visuals` 含核心公式与 `formula` 独立块级展示、跨区块单主责去重、v3 提示词动态无损迁移、独立 `<h2>` 摘要原文与默认精简手写区。已于 `0.3.1` 交付。
+- [x] [PG-005 修复等待发送确认时原生模态弹窗冻结与窗口锁死](docs/PG-005-nonmodal-confirm-freeze.md) · 移除发送前同步模态 `Services.prompt.confirm`，改为预览窗内嵌异步非模态确认面板 `#confirmBox` + 遮挡/后台提醒 + 菜单明确显示「待确认发送」+ 消除 `documentOf` 未加载旧 PDF 标签抢切 + 全局弹窗防重入锁。已于 `0.3.2` 修复并安装启用（19 场景离线回归 + 隔离 Zotero 10 零冻结真机实测通过）。
 
 ## 阶段 0 · 已完成的能力
 

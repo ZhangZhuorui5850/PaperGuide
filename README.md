@@ -2,7 +2,7 @@
 
 选中一篇论文，在 Zotero 里生成能跳回原文、可以继续手写的双语子笔记。AI 负责帮助读者理解研究问题、方法和证据，读者自己完成判断与总结。
 
-**当前版本为 `0.3.1`（已完成阶段 1–4、[PG-001 任务中心与队列/通知/历史](docs/PG-001-task-center.md)、[PG-002 标准数学公式渲染](docs/PG-002-math-rendering.md) 与 [PG-004 导读深度、公式排版美化与导出优化](docs/PG-004-note-quality-and-math-polish.md)，通过全部 8 套离线回归、18 场景工作流测试与 Zotero 10 隔离库及干净安装验证，并已安装启用至本机日常 Zotero 10）**。支持组合/跨页公式定位、预览与笔记一致的离线 KaTeX 标准数学公式渲染与多字母正体/科学计数法美化、v3 核心公式块级精讲与去复读提示词、自适应论文结构排版、显式离线重排、分模块刷新、可选无标注原图裁片、关窗后台续跑、可中止请求、异常退出恢复、多论文串行队列、原生后台通知与脱敏本地历史。详见 [路线图](ROADMAP.md)、[隐私说明](PRIVACY.md) 与 [变更记录](CHANGELOG.md)。
+**当前版本为 `0.3.2`（已完成阶段 1–4、[PG-001 任务中心与队列/通知/历史](docs/PG-001-task-center.md)、[PG-002 标准数学公式渲染](docs/PG-002-math-rendering.md)、[PG-004 导读深度、公式排版美化与导出优化](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005 非模态发送确认与防冻结修复](docs/PG-005-nonmodal-confirm-freeze.md)，通过全部 8 套离线回归、19 场景工作流测试与 Zotero 10 隔离库及干净安装验证，并已安装启用至本机日常 Zotero 10）**。支持组合/跨页公式定位、预览与笔记一致的离线 KaTeX 标准数学公式渲染与多字母正体/科学计数法美化、v3 核心公式块级精讲与去复读提示词、自适应论文结构排版、显式离线重排、分模块刷新、可选无标注原图裁片、非模态发送确认、关窗后台续跑、可中止请求、异常退出恢复、多论文串行队列、原生后台通知与脱敏本地历史。详见 [路线图](ROADMAP.md)、[隐私说明](PRIVACY.md) 与 [变更记录](CHANGELOG.md)。
 
 ## 从哪里开始
 
@@ -11,7 +11,7 @@
 | 安装、配置、任务队列、历史与公式使用 | [使用指南](docs/USAGE.md) |
 | 了解数据边界、不上传项与隐私保护 | [隐私说明](PRIVACY.md) |
 | 理解最初需求、走过的弯路与取舍 | [项目历程与产品原则](docs/JOURNEY.md) |
-| 查需求与验收记录（任务中心 / 公式 / 分发 / 质量优化） | [PG-001](docs/PG-001-task-center.md) · [PG-002](docs/PG-002-math-rendering.md) · [PG-003](docs/PG-003-provider-and-distribution.md) · [PG-004](docs/PG-004-note-quality-and-math-polish.md) |
+| 查需求与验收记录（任务中心 / 公式 / 分发 / 质量与稳定性） | [PG-001](docs/PG-001-task-center.md) · [PG-002](docs/PG-002-math-rendering.md) · [PG-003](docs/PG-003-provider-and-distribution.md) · [PG-004](docs/PG-004-note-quality-and-math-polish.md) · [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) |
 | 看真实论文的评估和具体改写示例 | [Raissi 2019 基准](docs/RAISSI.md) |
 | 排期、逐项验收 | [阶段目标与待办](ROADMAP.md) |
 | 找到提示词、界面、解析、缓存、任务和笔记代码 | [开发与测试](docs/DEVELOPMENT.md) |

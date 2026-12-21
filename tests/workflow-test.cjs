@@ -2847,6 +2847,175 @@ async function runScenario18() {
   console.log('  PASS: Scenario 18');
 }
 
+async function runScenario19() {
+  console.log('Scenario 19: PG-005 non-modal confirmation lifecycle (decline, accept, cancel-while-confirming, partial)');
+
+  const h = createHarness();
+  const { item, pdf } = h.addPaper({
+    key: 'PG005NMC',
+    title: 'Non-Modal Confirmation Test Paper',
+    pdfKey: 'PG005PDF',
+    pdfBytes: 'NON-MODAL-CONFIRM-TEST-BYTES',
+    pages: makeRaissiPages(),
+  });
+  const cfg = h.ctx.config(h.ctx.defaults, false);
+  const activeTaskPath = h.PathUtils.join(h.PathUtils.profileDir, 'PaperGuide', 'active-task.json');
+  const mgr = h.ctx.getTaskManager();
+  const T = h.ctx.PG_Tasks;
+
+  const waitUntil = async (fn, msg) => {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      const val = fn();
+      if (val) return val;
+      await new Promise(r => setTimeout(r, 10));
+    }
+    throw Error('Timeout waiting for: ' + msg);
+  };
+
+  // 19A: Hang in confirming -> 0 calls -> menu shows 待确认发送 / PaperGuide（待确认） -> decline -> idle & 0 calls
+  {
+    const toasts = [];
+    h.ctx.setNotificationHook(info => toasts.push(info));
+    let calls = 0;
+    const run = h.ctx.runBackgroundTask({
+      item,
+      pdf,
+      cfg,
+      action: 'paper',
+      useNonModalConfirm: true,
+      transport: async () => {
+        calls++;
+        return makeSampleRawV2();
+      },
+    });
+
+    const pc = await waitUntil(() => h.ctx.getPendingConfirm(), '19A pendingConfirm');
+    assert.equal(calls, 0, '19A: must make 0 network calls while awaiting non-modal confirm');
+    assert.equal(pc.taskId, run.taskId);
+    assert.equal(pc.calls, 1);
+    assert.equal(pc.title, 'PaperGuide · 确认发送');
+    assert.equal(pc.message.includes('1 次请求'), true);
+    assert.equal(mgr.getTask().status, 'confirming');
+    assert.equal(mgr.isActive(), true);
+
+    const parentLbl = h.ctx.getParentMenuLabel(mgr.getTask(), 0);
+    const statusLbl = h.ctx.formatTaskMenuLabel(mgr.getTask(), Date.now(), 0);
+    assert.equal(parentLbl, 'PaperGuide（待确认）', 'Parent menu must show PaperGuide（待确认）: ' + parentLbl);
+    assert.equal(statusLbl.startsWith('待确认发送：'), true, 'Menu status must start with 待确认发送：: ' + statusLbl);
+    assertNoPercentOrEta(statusLbl, '19A confirming menu');
+    assert.equal(toasts.some(t => t.payload?.type === 'confirm' && t.payload?.taskId === run.taskId), true, 'Must emit confirm toast when panel is absent/not front');
+
+    assert.equal(h.ctx.resolvePendingConfirm(false, run.taskId), true);
+    await run.promise;
+    await h.ctx.flushSnapshotQueue();
+    h.ctx.setNotificationHook(null);
+
+    assert.equal(calls, 0, '19A: declining confirmation must make 0 network calls');
+    assert.equal(h.ctx.getPendingConfirm(), null);
+    assert.equal(mgr.isActive(), false);
+    assert.equal(mgr.getTask(), null, '19A: declining confirmation resets cleanly to idle');
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false);
+    assert.equal(h.savedNotes.length, 0);
+  }
+
+  // 19B: Accept non-modal confirm -> executes strictly 1 call and completes
+  let baseRecord = null;
+  {
+    let calls = 0;
+    const run = h.ctx.runBackgroundTask({
+      item,
+      pdf,
+      cfg,
+      action: 'paper',
+      useNonModalConfirm: true,
+      transport: async (_c, _k, _sys, _content, usage) => {
+        calls++;
+        usage.push(1500);
+        return makeSampleRawV2();
+      },
+    });
+
+    const pc = await waitUntil(() => h.ctx.getPendingConfirm(), '19B pendingConfirm');
+    assert.equal(calls, 0);
+    assert.equal(pc.taskId, run.taskId);
+
+    assert.equal(h.ctx.resolvePendingConfirm(true, run.taskId), true);
+    baseRecord = await run.promise;
+    await h.ctx.flushSnapshotQueue();
+
+    assert.equal(calls, 1, '19B: accepting confirmation must execute 1 call');
+    assert.equal(h.ctx.getPendingConfirm(), null);
+    assert.equal(mgr.getTask().status, 'completed');
+    assert.ok(baseRecord && baseRecord.result);
+    assert.equal(h.savedNotes.length, 0);
+  }
+
+  // 19C: Cancelling task while waiting for confirm immediately clears pendingConfirm & releases occupancy
+  {
+    let calls = 0;
+    const run = h.ctx.runBackgroundTask({
+      item,
+      pdf,
+      cfg,
+      action: 'fresh',
+      fresh: true,
+      useNonModalConfirm: true,
+      transport: async () => {
+        calls++;
+        return makeSampleRawV2();
+      },
+    });
+
+    const pc = await waitUntil(() => h.ctx.getPendingConfirm(), '19C pendingConfirm');
+    assert.equal(pc.taskId, run.taskId);
+    assert.equal(calls, 0);
+
+    assert.equal(mgr.cancelTask(run.taskId, '确认期间用户取消'), true);
+    assert.equal(h.ctx.getPendingConfirm(), null, '19C: cancelTask must immediately clear pendingConfirm');
+    assert.equal(mgr.isActive(), false);
+
+    await run.promise;
+    await h.ctx.flushSnapshotQueue();
+    assert.equal(calls, 0);
+    assert.equal(mgr.getTask().status, 'cancelled');
+    assert.equal(await h.IOUtils.exists(activeTaskPath), false);
+  }
+
+  // 19D: analyzePartial non-modal confirmation -> decline makes 0 calls
+  {
+    let calls = 0;
+    const run = h.ctx.runBackgroundTask({
+      item,
+      pdf,
+      cfg,
+      action: 'partial:translation',
+      moduleName: 'translation',
+      baseRecord,
+      useNonModalConfirm: true,
+      transport: async () => {
+        calls++;
+        return { title: '不应执行', abstract: '不应执行' };
+      },
+    });
+
+    const pc = await waitUntil(() => h.ctx.getPendingConfirm(), '19D partial pendingConfirm');
+    assert.equal(pc.title, 'PaperGuide · 确认局部刷新');
+    assert.equal(pc.calls, 1);
+    assert.equal(calls, 0);
+
+    assert.equal(h.ctx.resolvePendingConfirm(false, run.taskId), true);
+    await run.promise;
+    await h.ctx.flushSnapshotQueue();
+    assert.equal(calls, 0);
+    assert.equal(h.ctx.getPendingConfirm(), null);
+    assert.equal(mgr.getTask(), null);
+  }
+
+  assertNoPercentOrEta(T.formatMenuLabel(mgr.getTask(), Date.now(), 0), '19 final idle menu');
+  console.log('  PASS: Scenario 19');
+}
+
 (async () => {
   await runScenario1And2();
   await runScenario3();
@@ -2865,7 +3034,8 @@ async function runScenario18() {
   await runScenario16();
   await runScenario17();
   await runScenario18();
-  console.log('workflow-test: ALL 18 scenarios passed!');
+  await runScenario19();
+  console.log('workflow-test: ALL 19 scenarios passed!');
 })().catch(err => {
   console.error('workflow-test FAILED:', err);
   process.exitCode = 1;

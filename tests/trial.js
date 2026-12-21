@@ -885,5 +885,163 @@ async function trial() {
     await report('pg001-p1-queue-toast-history ok toasts=' + toasts.length + ' rowsBeforeClear=' + rowCountBeforeClear + ' cleared=true');
   }
 
+  // PG-005 Check 8: Real Zotero 10 non-modal confirmation (zero modal freeze when win covers panel)
+  {
+    const mgr = resetTaskManager();
+    const countCommonDialogs = () => {
+      let n = 0;
+      const en = Services.wm.getEnumerator(null);
+      while (en.hasMoreElements()) {
+        const w = en.getNext();
+        const href = String(w?.location?.href || '');
+        if (href.includes('commonDialog')) n++;
+      }
+      return n;
+    };
+
+    // Provision a temporary dummy key in this disposable test profile so the REAL request() + non-modal confirm path executes
+    const { host, saved: existingLogin } = credentials('DeepSeek');
+    let addedDummyLogin = null;
+    if (!existingLogin) {
+      const login = Components.classes['@mozilla.org/login-manager/loginInfo;1'].createInstance(Components.interfaces.nsILoginInfo);
+      login.init(host, null, 'PaperGuide', 'DeepSeek', 'sk-pg005-isolated-dummy-key', '', '');
+      await Services.logins.addLoginAsync(login);
+      addedDummyLogin = login;
+    }
+
+    let httpCalls = 0;
+    let winTicks = 0;
+    let panelTicks = 0;
+    let maxWinGap = 0;
+    let lastWinTs = Date.now();
+    const winHb = win.setInterval(() => {
+      const now = Date.now();
+      const gap = now - lastWinTs;
+      if (gap > maxWinGap) maxWinGap = gap;
+      lastWinTs = now;
+      winTicks++;
+    }, 50);
+
+    let panelHb = null;
+    try {
+      await withStubbedHttpRequest(async () => {
+        httpCalls++;
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            usage: { total_tokens: 1600 },
+            choices: [{
+              finish_reason: 'stop',
+              message: { content: JSON.stringify(makeMockGuidePayload('PG-005 非模态确认完成')) },
+            }],
+          }),
+        };
+      }, async () => {
+        await win.ZoteroPane.selectItem(item.id);
+        launch('paper');
+        await waitFor(() => panel && !panel.closed && typeof panel.document?.getElementById('confirmOk')?.onclick === 'function', 10000, 'PG-005 panel ready');
+
+        panelHb = panel.setInterval(() => { panelTicks++; }, 50);
+        // Simulate main window covering preview window (exact user freeze path)
+        win.focus();
+        await Zotero.Promise.delay(100);
+
+        const nmCfg = config(defaults.replace('本地缓存=开启', '本地缓存=关闭'), false);
+        const runConfirm = runBackgroundTask({
+          item,
+          pdf,
+          cfg: nmCfg,
+          action: 'paper',
+          fresh: true,
+          windowRef: panel,
+        });
+
+        await waitFor(() => getPendingConfirm() && getPendingConfirm().taskId === runConfirm.taskId, 30000, 'PG-005 pendingConfirm');
+        await Zotero.Promise.delay(300);
+
+        // Core PG-005 invariants: ZERO modal state on win & panel, ZERO commonDialog windows, active heartbeats!
+        assert(win.windowUtils.isInModalState() === false, 'win MUST NOT be in modal state during confirm');
+        assert(panel.windowUtils.isInModalState() === false, 'panel MUST NOT be in modal state during confirm');
+        assert(countCommonDialogs() === 0, 'commonDialog count MUST be 0, got ' + countCommonDialogs());
+        assert(httpCalls === 0, 'HTTP must NOT fire before user clicks #confirmOk: ' + httpCalls);
+        assert(winTicks >= 3 && panelTicks >= 3, 'Heartbeats must keep ticking without freeze: win=' + winTicks + ' panel=' + panelTicks);
+
+        const confirmMenu = await readToolsMenuState(win);
+        assert(confirmMenu.parentLabel === 'PaperGuide（待确认）', 'Confirm parent menu mismatch: ' + confirmMenu.parentLabel);
+        assert(confirmMenu.statusLabel.startsWith('待确认发送：'), 'Confirm status menu mismatch: ' + confirmMenu.statusLabel);
+        assertNoPercentOrEta(confirmMenu.statusLabel, 'PG-005 confirming menu');
+
+        // Re-activate via openTaskCenter() while covered by win -> must NOT freeze and #confirmBox must be visible
+        openTaskCenter();
+        const confirmDoc = await waitFor(() => {
+          if (!panel || panel.closed) return null;
+          const box = panel.document.getElementById('confirmBox');
+          if (!box || box.hidden) return null;
+          return panel.document;
+        }, 5000, 'PG-005 #confirmBox visible');
+        assert(win.windowUtils.isInModalState() === false, 'win must remain non-modal after openTaskCenter()');
+        assert(panel.windowUtils.isInModalState() === false, 'panel must remain non-modal after openTaskCenter()');
+        assert(countCommonDialogs() === 0, 'commonDialog count must remain 0 after openTaskCenter()');
+        assert((confirmDoc.getElementById('confirmBody').textContent || '').includes('1 次请求'), 'confirmBody missing call count');
+
+        // Click #confirmOk -> immediately proceeds and completes with 1 HTTP call
+        confirmDoc.getElementById('confirmOk').click();
+        await runConfirm.promise;
+        await flushSnapshotQueue();
+        await flushHistoryQueue();
+
+        assert(httpCalls === 1, 'Clicking #confirmOk must trigger strictly 1 HTTP call, got ' + httpCalls);
+        assert(getPendingConfirm() === null, 'pendingConfirm must clear after confirmOk');
+        assert(mgr.getTask()?.status === 'completed', 'Task must complete after confirmOk, got ' + mgr.getTask()?.status);
+
+        // 8B: Close preview window during CONFIRMING -> reopen via openTaskCenter() -> #confirmBox restored -> #confirmCancel releases with 0 extra calls
+        const absCfg = config(defaults.replace('阅读范围=全文图文', '阅读范围=仅摘要').replace('本地缓存=开启', '本地缓存=关闭'), false);
+        const runDecline = runBackgroundTask({
+          item,
+          pdf,
+          cfg: absCfg,
+          action: 'paper',
+          fresh: true,
+          windowRef: panel,
+        });
+        await waitFor(() => getPendingConfirm() && getPendingConfirm().taskId === runDecline.taskId, 5000, 'PG-005 8B pendingConfirm');
+        await withStubbedConfirmEx(() => 0, async () => {
+          panel.dispatchEvent(new panel.Event('close', { cancelable: true }));
+          await waitFor(() => !panel || panel.closed, 5000, 'PG-005 8B close panel during confirming');
+        });
+        assert(getPendingConfirm()?.taskId === runDecline.taskId, 'Closing panel with 后台继续 must keep pendingConfirm alive');
+
+        openTaskCenter();
+        const reopenedConfirmDoc = await waitFor(() => {
+          if (!panel || panel.closed) return null;
+          const box = panel.document.getElementById('confirmBox');
+          if (!box || box.hidden) return null;
+          return panel.document;
+        }, 10000, 'PG-005 8B reopened #confirmBox visible');
+        assert(countCommonDialogs() === 0, '8B reopened confirm must have 0 commonDialogs');
+        reopenedConfirmDoc.getElementById('confirmCancel').click();
+        await runDecline.promise;
+        await flushSnapshotQueue();
+        assert(httpCalls === 1, 'Clicking #confirmCancel must add 0 HTTP calls, got ' + httpCalls);
+        assert(mgr.isActive() === false && mgr.getTask() === null, 'Declining confirm must release occupancy back to idle');
+      });
+    } finally {
+      win.clearInterval(winHb);
+      if (panelHb && panel && !panel.closed) {
+        try { panel.clearInterval(panelHb); } catch {}
+      }
+      if (addedDummyLogin) {
+        try { Services.logins.removeLogin(addedDummyLogin); } catch {}
+      }
+      if (panel && !panel.closed) {
+        panel.__pgForceClosing = true;
+        panel.close();
+        await waitFor(() => !panel || panel.closed, 5000, 'close panel after PG-005 check');
+      }
+    }
+
+    await report('pg005-nonmodal-confirm ok httpCalls=' + httpCalls + ' winTicks=' + winTicks + ' panelTicks=' + panelTicks + ' maxWinGap=' + maxWinGap + 'ms');
+  }
+
   return report('done');
 }
