@@ -1,6 +1,6 @@
 # PG-004 · 导读内容深度、公式排版与导出体验优化
 
-**开发中（目标版本 0.3.1）** · 2026-12-21 登记 · 反馈版本 0.3.0 · [返回路线图](../ROADMAP.md)
+**已完成并安装（0.3.1）** · 2026-12-21 登记 · 反馈版本 0.3.0 · 交付版本 0.3.1 · [返回路线图](../ROADMAP.md)
 
 基于用户在 `0.3.0` + DeepSeek 下导出的真实 Raissi 2019（PINN）笔记样本，系统修复影响阅读深度、数学排版专业度与 Zotero Markdown 导出质量的 8 项具体问题。
 
@@ -24,14 +24,15 @@
 
 ## 验收清单
 
-- [ ] **离线重排即刻改善（0 费用）**：对既有 0.3.0 缓存离线重排后，零 `<strong>...：</strong>汉字`（根治 `&#x4E0A;`）、徽章与链接有空格、`%` 后有空格、`$MSE_u$` 转 `$\mathrm{MSE}_u$`、`$6.7\mathrm{e}{-4}$` 转 `$6.7 \times 10^{-4}$`、`〔作者主张〕` 柔和徽章、「📄 摘要原文」升为独立 `<h2>`、默认精简手写区零空段且零代写。
-- [ ] **防误伤保护**：`$Re^{i\theta}$` 复数表达式不被误改为 `\mathrm{Re}^{i\theta}`；裸正文 `MSE_u` 保持 `MSE<sub>u</sub>`；货币 `$100`、URL、蛇形 `my_var_name` 零误伤；非法 LaTeX 安全降级且全程防 XSS。
-- [ ] **解析防截断与公式本体**：`dedupeRouteAndVisuals()` 绝不产出回指词开头的半截句；`visuals[].formula` 渲染为独立 `<pre class="math">` 且绝不嵌套在 `<p>` 内；复合跨学科标签归一为 `interdisciplinary`。
-- [ ] **v3 提示词与无损迁移**：旧 v1 / v2（0.2.x / 0.3.0）设置无报错加载，`needsPromptMigration()` 准确识别，动态迁移条一键升级到 v3 并保留所有服务/模型/开关/自定义分区。
-- [ ] **测试与真机交付**：Node 24 全量离线单测 + 真实 Raissi 2019 结构离线对照回归通过；隔离 Zotero 10 真机验证预览窗 KaTeX 与笔记渲染通过；构建 `0.3.1` XPI 安装至日常库并推送 GitHub。
+- [x] **离线重排即刻改善（0 费用）**：对既有 0.3.0 缓存离线重排后，零 `<strong>...：</strong>汉字`（根治 `&#x4E0A;`）、徽章与链接有空格、`%` 后有空格、`$MSE_u$` 转 `$\mathrm{MSE}_u$`、`$6.7\mathrm{e}{-4}$` 转 `$6.7 \times 10^{-4}$`、`〔作者主张〕` 柔和徽章、「📄 摘要原文」升为独立 `<h2>`、默认精简手写区零空段且零代写。
+- [x] **防误伤保护**：`$Re^{i\theta}$` 复数表达式不被误改为 `\mathrm{Re}^{i\theta}`；裸正文 `MSE_u` 保持 `MSE<sub>u</sub>`；货币 `$100`、URL、蛇形 `my_var_name` 零误伤；非法 LaTeX 安全降级且全程防 XSS。
+- [x] **解析防截断与公式本体**：`dedupeRouteAndVisuals()` 绝不产出回指词开头的半截句；`visuals[].formula` 渲染为独立 `<pre class="math">` 且绝不嵌套在 `<p>` 内；复合跨学科标签归一为 `interdisciplinary`。
+- [x] **v3 提示词与无损迁移**：旧 v1 / v2（0.2.x / 0.3.0）设置无报错加载，`needsPromptMigration()` 准确识别，动态迁移条一键升级到 v3 并保留所有服务/模型/开关/自定义分区。
+- [x] **测试与真机交付**：Node 24 全量离线单测 + 真实 Raissi 2019 结构离线对照回归通过；隔离 Zotero 10 真机验证预览窗 KaTeX 与笔记渲染通过；构建 `0.3.1` XPI 安装至日常库并推送 GitHub。
 
 ## 变更记录
 
 | 日期 | 状态 | 依据与决定 |
 | --- | --- | --- |
 | 2026-12-21 | 开发中 | 基于用户真实 Raissi 2019 导出样本，经三路 Agent 集群审计定位 8 项内容、排版与导出问题，登记 PG-004 并启动 0.3.1 改造。 |
+| 2026-12-21 | 已交付（0.3.1） | 完成提交 `bc8e6ee`（`math.js`/`parse.js`/`prompts.js`/`render.js`/`window.xhtml`/`bootstrap.js`/`manifest.json`）与 `19e5b7d`（`math-test.cjs` 16 项、`prompts-parse-test.cjs` 21 项、`render-test.cjs`、`workflow-test.cjs` 18 场景、`trial.js`）。隔离 Zotero 10 真机实测 `pg002-preview-katex ok count=9 display=2 size=100x22 btnBg=rgb(255, 255, 255)`、精简手写区 6 个三级标题。构建 `dist/PaperGuide-0.3.1-dev.xpi`（SHA-256 `955f0374f29564647e803c76740947c49b577cf6920cc77c47df800a8a2ac315`）并安装启用至日常 Zotero 10。 |
