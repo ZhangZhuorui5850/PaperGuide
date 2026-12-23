@@ -3028,7 +3028,8 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     }
   };
   const files = item ? Zotero.Items.get(item.getAttachments()).filter(x => x?.isPDFAttachment() && !x.deleted) : [];
-  const current = () => files[$('pdf').selectedIndex] || null;
+  let selectedPDF = files.includes(picked) ? picked : files.length === 1 ? files[0] : null;
+  const current = () => selectedPDF;
   const isReview = () => $('kind').value === 'review';
   const settingsFile = join('settings.json');
   let raw = await IOUtils.exists(settingsFile) ? (await read(settingsFile)).raw : defaults;
@@ -3132,6 +3133,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
   const syncControlDisabled = () => {
     if (w.closed) return;
     const locked = uiBusy || Boolean(mgr && mgr.isActive());
+    if (locked && !$('pdfList').hidden) togglePDFList(false);
     for (const c of controls) {
       const el = $(c);
       if (el) el.disabled = locked;
@@ -3356,7 +3358,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
         (task.pdfID != null && f.id === task.pdfID) ||
         (task.pdfKey && f.key === task.pdfKey)
       );
-      if (idx >= 0) $('pdf').selectedIndex = idx;
+      if (idx >= 0) selectPDF(files[idx]);
     }
     renderedTaskId = task.id;
     await preview(task.result, !task.savedNoteId);
@@ -3795,7 +3797,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
         (t.pdfID != null && f.id === t.pdfID) ||
         (t.pdfKey && f.key === t.pdfKey)
       );
-      if (idx >= 0) $('pdf').selectedIndex = idx;
+      if (idx >= 0) selectPDF(files[idx]);
     }
 
     if (t.action && t.action.startsWith('partial:')) {
@@ -4054,19 +4056,61 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     (action === 'task-center' && existingTask?.review)
   ) ? 'review' : 'paper';
 
-  for (const a of files) {
-    const opt = d.createElementNS('http://www.w3.org/1999/xhtml', 'option');
-    opt.textContent = (a.getField('title') || 'PDF') + ' · ' + a.attachmentFilename;
-    $('pdf').appendChild(opt);
+  const trigger = $('pdf');
+  const list = $('pdfList');
+  const filename = file => file.attachmentFilename || file.getField('title') || 'PDF';
+  const rows = files.map((file, index) => {
+    const row = d.createElementNS('http://www.w3.org/1999/xhtml', 'button');
+    const label = d.createElementNS(row.namespaceURI, 'small');
+    const title = file.getField('title');
+    const name = filename(file);
+    label.textContent = (index + 1) + (title && title !== name ? ' · ' + title : '');
+    row.append(label, name);
+    row.onclick = () => {
+      togglePDFList(false);
+      trigger.focus();
+      if (file !== current()) return runLocal(() => {
+        selectPDF(file);
+        return local(false);
+      })();
+    };
+    list.appendChild(row);
+    return row;
+  });
+
+  function selectPDF(file) {
+    selectedPDF = file;
+    trigger.hidden = !files.length;
+    trigger.title = file ? filename(file) : '请选择正文 PDF';
+    $('pdfName').textContent = file ? '正文 · ' + filename(file) : trigger.title;
+    $('pdfCount').textContent = files.length + ' 份';
+    rows.forEach((row, i) => row.setAttribute('aria-pressed', String(files[i] === file)));
   }
-  $('pdf').hidden = !files.length;
-  if (files.length > 1 && !files.includes(picked)) {
-    $('pdf').selectedIndex = -1;
-    $('pdf').setAttribute('title', '请明确选择正文 PDF');
-  } else if (files.includes(picked)) {
-    $('pdf').selectedIndex = files.indexOf(picked);
+
+  function togglePDFList(open) {
+    list.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const row = rows[files.indexOf(current())] || rows[0];
+      row.focus();
+      row.scrollIntoView({ block: 'nearest' });
+    }
   }
-  $('pdf').onchange = $('kind').onchange = runLocal(() => local(false));
+
+  selectPDF(current());
+  trigger.onclick = () => togglePDFList(list.hidden);
+  list.onkeydown = event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      togglePDFList(false);
+      trigger.focus();
+    } else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      const next = rows.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+      rows[next]?.focus();
+    }
+  };
+  $('kind').onchange = runLocal(() => local(false));
 
   if (
     action === 'task-center' &&

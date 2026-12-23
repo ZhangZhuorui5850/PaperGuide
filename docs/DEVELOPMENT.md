@@ -6,7 +6,7 @@
 
 | 文件或符号 | 职责 |
 |---|---|
-| src/manifest.json | ID、版本（0.3.2）与 Zotero 10 兼容范围。更新地址为占位符 |
+| src/manifest.json | ID、版本（0.3.3）与 Zotero 10 兼容范围。更新地址为占位符 |
 | src/window.xhtml | 预览窗口（含离线 KaTeX 样式）、任务中心栏（`#taskBar` / 非模态 `#confirmBox` / `#queueBox`）、本地历史面板（`#historyBox`）、设置表单、动态提示词迁移提示条、离线重排与分模块刷新控件 |
 | src/lib/anchors.js | 组合/跨页/附录公式编号解析、正文引用与图表前缀防碰撞、多目标取证、离线重验（`PG_Anchors`） |
 | src/lib/math.js | HTML 转义防 XSS、`$...$`/`$$...$$`/`\(...\)`/`\[...\]` 解析与扩大化 Zotero 10 原生数学节点（`<span class="math">` / `<pre class="math">`）、货币/URL/蛇形变量保护、可读降级、中英文空格（`PG_Math`） |
@@ -32,7 +32,7 @@
 在根目录执行 `make test`（需要 Node.js 18+）或 `make build`（追加 Python 3.9+ 打包与逐字节校验）：
 - 语法检查：覆盖 `src/bootstrap.js`、`src/lib/*.js` 与 `tests/trial.js`。
 - 单元测试：`verify.cjs`、`response-test.cjs`、`anchors-test.cjs`、`math-test.cjs`（16 项）、`prompts-parse-test.cjs`（21 项）、`render-test.cjs`、`tasks-test.cjs`（12 组）、`workflow-test.cjs`（19 大场景，含非模态发送确认、缓存命中、离线重排、旧缓存诚实提示、分模块刷新失败回退、40 页分批续传、扫描件/换 PDF、无标注裁片与原生图片保存、延迟响应与后台关窗续跑、关闭缓存会话找回、原生 `cancellerReceiver` 取消与迟到响应隔离、360s 超时/HTTP 失败释放、异常退出重启中断恢复、零 `%`/ETA 断言、标准公式节点与正体/科学计数法美化、防 CommonMark 实体与路线截断、多论文串行队列与无缓存保护、后台通知与 `history.json` 脱敏/开关/清除）。
-- 打包验证：`scripts/build.py` 解析 XHTML、按 9 文件白名单生成 `dist/PaperGuide-0.3.2-dev.xpi` 并逐项比对字节。不会安装或访问用户库。
+- 打包验证：`scripts/build.py` 解析 XHTML、按 9 文件白名单生成 `dist/PaperGuide-0.3.3-dev.xpi` 并逐项比对字节。不会安装或访问用户库。
 
 ## 隔离 Zotero 测试
 

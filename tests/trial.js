@@ -235,6 +235,38 @@ async function trial() {
   await item.saveTx();
   const pdf = await Zotero.Attachments.importFromFile({ file: testDir + '/sample.pdf', parentItemID: item.id });
   await report('saved ' + pdf.id);
+  if (await IOUtils.exists(testDir + '/picker-only')) {
+    for (let i = 1; i < 7; i++) {
+      const path = testDir + '/' + 'LongFilename'.repeat(14) + i + '.pdf';
+      await IOUtils.copy(testDir + '/sample.pdf', path);
+      const other = await Zotero.Attachments.importFromFile({ file: path, parentItemID: item.id });
+      other.setField('title', 'ScienceDirect Full Text PDF');
+      await other.saveTx();
+    }
+    const w = openDialogWindow(item, null, 'paper');
+    const get = id => w.document.getElementById(id);
+    await waitFor(() => get('pdfCount')?.textContent === '7 份' && !get('pdf').disabled, 8000, 'picker');
+    const button = get('pdf'), list = get('pdfList');
+    assert(button.title === '请选择正文 PDF', 'ambiguous selection');
+    button.click();
+    assert(list.scrollWidth <= list.clientWidth && list.scrollHeight > list.clientHeight, 'list overflow');
+    const last = list.lastElementChild;
+    last.scrollIntoView({ block: 'center' });
+    await Zotero.Promise.delay(200);
+    const rect = last.getBoundingClientRect();
+    const hit = w.document.elementFromPoint(rect.x + 30, rect.y + rect.height / 2);
+    assert(last.contains(hit), 'last row obstructed');
+    hit.click();
+    await waitFor(() => !button.disabled && list.hidden, 5000, 'pick');
+    assert(last.textContent.endsWith(button.title), 'wrong file');
+    button.click();
+    assert(last.getAttribute('aria-pressed') === 'true', 'selection lost');
+    list.firstElementChild.click();
+    await waitFor(() => !button.disabled && list.hidden, 5000, 'switch');
+    assert(last.getAttribute('aria-pressed') === 'false', 'stale selection');
+    w.close();
+    return report('PG-006 done');
+  }
   await Zotero.Promise.delay(500);
   await win.ZoteroPane.selectItem(item.id);
 
