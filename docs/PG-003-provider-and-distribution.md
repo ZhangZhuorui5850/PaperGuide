@@ -1,6 +1,6 @@
 # PG-003 · 多模型接入评估与公开分发准入准备
 
-**已公开分发 · 0.3.6 原生自动更新已完成本地开发与隔离升级验证（待启用 Pages、发布 v0.3.6 与日常安装） · 多模型评估未完成** · 2026-12-20 登记 · 基线版本 0.3.0 / 当前开发 0.3.6 · [返回路线图](../ROADMAP.md)
+**已公开分发 · 0.3.6 原生自动更新已上线，日常库已启用 · 多模型评估未完成** · 2026-12-20 登记 · 基线版本 0.3.0 / 当前开发 0.3.6 · [返回路线图](../ROADMAP.md)
 
 本记录对应路线图阶段 5（P3）两项远期评估：一是对多模型与不同接入架构做客观对比并建立可复现的真实 API 复核检查表；二是在决定是否公开分发前，完成源码来源与许可、更新机制、版本兼容、隐私边界与干净安装验收的准入梳理。当前项目定位仍为个人自用版，所有架构变更与公开发布均须在有明确需求与独立验证证据后再推进。
 
@@ -97,7 +97,7 @@
 
 - [x] **来源与许可**：根目录已新增 [MIT License](../LICENSE)；[README.md](../README.md) 已补充 PaperNote 视觉风格致谢与独立实现边界；构建脚本按 9 文件白名单打包且不含私有目录或个人数据。
 - [ ] **仓库与元数据清洁**：若公开源码仓库，确认 Git 历史及全部文档无个人敏感路径、密钥、测试论文或未脱敏缓存；核对 `src/manifest.json` 的 `author`、插件 `id` 与正式 `update_url`。
-- [x] **更新链路本地真机验证（0.3.6）**：已通过 [scripts/test_update.py](../scripts/test_update.py) 在隔离 Zotero `10.0.11` 实测原生 `AddonManager.findUpdates` + `install()` 全流程（发现 `0.3.6.1`、就地升级、逐字节保留 `settings.json`/`history.json`/`index.json`、拒绝篡改哈希 `ERROR_INCORRECT_HASH (-2)`、跳过不兼容 `11.0–11.*`、混合清单选中 `0.3.6.2` 升级并冷重启激活，以及真实未改动 `dist/PaperGuide-0.3.6-dev.xpi` 在默认 `checkUpdateSecurity=true` 下正常激活）。线上 GitHub Pages 首版部署待授权启用 Pages 并发布 `v0.3.6` 后端到端复核。
+- [x] **更新链路本地真机验证（0.3.6）**：已通过 [scripts/test_update.py](../scripts/test_update.py) 在隔离 Zotero `10.0.11` 实测原生 `AddonManager.findUpdates` + `install()` 全流程（发现 `0.3.6.1`、就地升级、逐字节保留 `settings.json`/`history.json`/`index.json`、拒绝篡改哈希 `ERROR_INCORRECT_HASH (-2)`、跳过不兼容 `11.0–11.*`、混合清单选中 `0.3.6.2` 升级并冷重启激活，以及真实未改动 `dist/PaperGuide-0.3.6-dev.xpi` 在默认 `checkUpdateSecurity=true` 下正常激活）。线上清单与公开包已核验。
 - [ ] **隐私边界一致性复核**：逐条核对 [PRIVACY.md](../PRIVACY.md) 与代码实现一致（仅本地留存项、发送前确认弹窗、`annotationMode: 0`、群组库与保密标签拦截、`active-task.json` / `history.json` 白名单脱敏与一键清除）。
 - [ ] **全新 Profile 干净安装测试**：在未装过 Better Notes 或旧版 PaperGuide 的全新 Zotero 10 配置目录安装正式 `.xpi`（非注入测试包），验证首次打开默认设置、仅本地建卡、输入 API Key、预览窗离线 KaTeX 渲染、新建子笔记与禁用/卸载清理。
 - [ ] **跨平台验证**：除 macOS Zotero 10 外，如面向公开用户，至少补充 Windows（及按需 Linux）下路径分隔符、预览窗口缩放、字体与中文字体断行、以及 `updates.json` 升级流程的干净安装核验。
@@ -143,7 +143,8 @@
   - Phase 3：全新隔离库在默认 `extensions.checkUpdateSecurity = true` 下安装未修改 `dist/PaperGuide-0.3.6-dev.xpi`，实测 `version=0.3.6 active=true appDisabled=false updateURL=https://zhangzhuorui5850.github.io/PaperGuide/updates.json menuLabel=PaperGuide`。
 - [x] 已备份日常 Zotero 当前 `0.3.5` XPI（`31306b260423cab5a74eac09cb8258715436e12a21a6c882c77306aefc26af9d`）、`extensions.json` 与 `settings.json` 至 `.local/backup-0.3.5-pre-0.3.6/`；日常库无活动任务，当前未改动仍为 `0.3.5`。
 
-### 待执行（需解锁屏幕 / 用户确认远端发布）
+### 2026-12-25 发布验收
 
-- [ ] **日常 Zotero 安装 `0.3.6`**：本次因本机处于锁屏状态（`screen_locked`），无法经插件管理器安装并目视核验；解锁后可通过插件管理器安装 `dist/PaperGuide-0.3.6-dev.xpi`（或发布后的 `PaperGuide-0.3.6.xpi`）并核对版本、启用状态与菜单。
-- [ ] **启用 GitHub Pages 并发布 `v0.3.6`**：当前仓库 `has_pages: false`（`https://zhangzhuorui5850.github.io/PaperGuide/updates.json` 尚未上线），待用户确认后在 GitHub 仓库将 Pages 源设为 **GitHub Actions**（`build_type: workflow`），推送 `main` 并打标签 `v0.3.6`，核验 `PaperGuide release` 两个任务（`release` + `deploy-pages`）及线上 `updates.json` 可用性。
+- [x] 首次推送后工作流未启动。Ruby Psych 复现 release.yml 第 168 行 Python heredoc 缩进错误。修复提交 `5a1b0b0` 增加 YAML 解析检查，重新运行 [发布流程](https://github.com/ZhangZhuorui5850/PaperGuide/actions/runs/51784137016)，保留标签 `v0.3.6` 指向 `0cec5d9`。Release 与 Pages 均通过，公网回下载 XPI 与本地包一致，verify 校验 [更新清单](https://zhangzhuorui5850.github.io/PaperGuide/updates.json) 通过。
+- [x] 退出后替换 XPI 并重启仍显示旧版，经插件管理器重新安装后显示 0.3.6、启用。扩展索引版本和更新地址正确，7 个用户 JSON 文件哈希不变。
+- [ ] 关闭管理器后辅助功能读取超时，需复核升级后的工具与条目菜单。下个正式版本再验证公网跨版本升级。

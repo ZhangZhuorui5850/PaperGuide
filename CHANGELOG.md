@@ -1,6 +1,6 @@
 # 版本记录
 
-## 0.3.6 · 2026-12-25（PG-003 Zotero 10 原生自动更新 · 已完成本地构建与隔离真机升级验证，待日常安装与公开发布）
+## 0.3.6 · 2026-12-25（PG-003 Zotero 10 原生自动更新 · 已发布）
 
 完成 [PG-003](docs/PG-003-provider-and-distribution.md) 中的 Zotero 10 原生自动更新机制（GitHub Actions + Releases + GitHub Pages），后续版本发布后将自动生成并校验 `updates.json`，用户安装 `0.3.6+` 后即可通过 Zotero 内置「检查更新」自动升级，无需手动下载 `.xpi`：
 
@@ -16,8 +16,8 @@
   - 隔离 Zotero `10.0.11` 3 阶段真机验证（`python3 scripts/test_update.py`）：实测原生 `AddonManager` 发现 `0.3.6.1`、验证发行说明链接、就地升级并逐字节保留 `settings.json`/`history.json`/`index.json`；拒绝错误 SHA-256（`ERROR_INCORRECT_HASH = -2`）；跳过不兼容 `11.0–11.*`；从混合清单正确选中 `0.3.6.2` 升级并冷重启激活且菜单正常；全新隔离库在默认 `extensions.checkUpdateSecurity = true` 下安装未修改 `dist/PaperGuide-0.3.6-dev.xpi` 正常激活。
 - **安装包摘要、日常库状态与待办**：
   - `dist/PaperGuide-0.3.6-dev.xpi` SHA-256：`d4b7032790254b1ade19b342c5744cefd5c80a2a1bc74b8b270b5e6e5af98b43`。
-  - **日常 Zotero 状态**：本机锁屏（`screen_locked`）阻断插件管理器操作，日常库保持 `0.3.5` 未改动；已提前备份 `0.3.5` XPI、扩展索引与 `settings.json` 至 `.local/backup-0.3.5-pre-0.3.6/`。
-  - **远端发布状态**：尚未推送、打 `v0.3.6` 标签或启用仓库 GitHub Pages（`has_pages: false`），待用户确认后启用 Pages（GitHub Actions 模式）并推送发布。
+  - 日常 Zotero 已安装并启用 0.3.6，设置与缓存校验通过。
+  - 修复发布工作流脚本缩进，新增 YAML 解析检查。[发布与部署](https://github.com/ZhangZhuorui5850/PaperGuide/actions/runs/51784137016)通过，公网 XPI 与清单哈希一致。
 
 ## [0.3.5](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.5) · 2026-12-25
 
