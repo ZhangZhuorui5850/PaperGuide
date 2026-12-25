@@ -450,6 +450,7 @@ async function startup({ rootURI }) {
     },
     onCommand: () => openTaskCenter(),
   });
+  const menuIcon = 'chrome://paperguide/content/icons/icon-32.png';
   for (const target of ['main/library/item', 'main/menubar/tools']) {
     const key = Zotero.MenuManager.registerMenu({
       menuID: target.endsWith('item') ? 'pg-item' : 'pg-tools',
@@ -457,8 +458,12 @@ async function startup({ rootURI }) {
       target,
       menus: [{
         menuType: 'submenu',
-        icon: 'chrome://paperguide/content/icons/icon-32.png',
+        icon: menuIcon,
         onShowing: (e, c) => {
+          // Zotero's macOS item menu forces list-style-image: none !important.
+          if (Zotero.isMac && target === 'main/library/item') {
+            c.menuElem.style.setProperty('list-style-image', 'url(' + menuIcon + ')', 'important');
+          }
           const mgr = getTaskManager();
           const t = mgr?.getTask() || null;
           const qLen = mgr?.getQueueLength ? mgr.getQueueLength() : 0;

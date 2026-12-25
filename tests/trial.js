@@ -237,6 +237,15 @@ async function trial() {
   const pdf = await Zotero.Attachments.importFromFile({ file: testDir + '/sample.pdf', parentItemID: item.id });
   await report('saved ' + pdf.id);
   if (await IOUtils.exists(testDir + '/picker-only')) {
+    await win.ZoteroPane.selectItem(item.id);
+    await win.ZoteroPane.buildItemContextMenu();
+    const popup = win.document.getElementById('zotero-itemmenu');
+    popup.dispatchEvent(new win.Event('popupshowing', { bubbles: true, cancelable: true }));
+    await Zotero.Promise.delay(300);
+    const parent = popup.querySelector('menu[label="PaperGuide"]');
+    assert(parent, 'PaperGuide item menu missing');
+    const image = win.getComputedStyle(parent).listStyleImage;
+    assert(image.includes('icons/icon-32.png'), 'Item menu computed image: ' + image);
     const menu = await readToolsMenuState(win);
     assert(menu.statusLabel === '任务状态：空闲', 'PaperGuide menu status');
     for (let i = 1; i < 7; i++) {
