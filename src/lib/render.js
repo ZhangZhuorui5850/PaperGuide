@@ -797,21 +797,7 @@
         const compact = settings['导读详略'] !== '完整';
         const trimList = (list, limit) => compact ? list.slice(0, limit) : list;
 
-        const fallback = !review && (!str(ai.mechanism) || !str(zh || abs));
-        if (str(ai.focus) && (review || fallback || ![ai.mechanism, zh, abs].includes(ai.focus.trim()))) {
-          const typeLabel = resolvePaperTypeLabel(ai.paperType);
-          const badge = typeLabel
-            ? '<span style="display:inline-block;background-color:#e9e1f7;color:#513975;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:2px;">' + esc(typeLabel) + '</span> '
-            : '';
-          blocks.focus = '<blockquote><strong>' + (review ? '研究范围与领域脉络' : fallback ? '论文定位' : '研究背景') + '</strong>　' + badge + formatInline(ai.focus.trim()) + '</blockquote>';
-        }
-
-        if (str(ai.mechanism)) {
-          blocks.mechanism = '<h3>' + (review ? '💡 研究路线与组织思路' : '💡 核心方法与直观理解') + '</h3>' + renderParagraphs(ai.mechanism, true);
-        }
-
         blocks.structure = renderStructure(ai.structure);
-
         // When the table already names the same branches, keep its comparison
         // and suppress redundant enumerations only in the compact view.
         const rows = Array.isArray(ai.structure?.rows) ? ai.structure.rows : [];
@@ -820,6 +806,21 @@
         const repeatsTable = text => compact && review && blocks.structure && str(text) &&
           !/[无不]法|不宜|失效|反例|风险|局限|不能|\$|\d%/.test(text) &&
           new Set(names.filter(name => text.includes(name))).size >= 3;
+        const fallback = !review && (!str(ai.mechanism) || !str(zh || abs));
+        if (str(ai.focus) && (review || fallback || ![ai.mechanism, zh, abs].includes(ai.focus.trim()))) {
+          const typeLabel = resolvePaperTypeLabel(ai.paperType);
+          const badge = typeLabel
+            ? '<span style="display:inline-block;background-color:#e9e1f7;color:#513975;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:2px;">' + esc(typeLabel) + '</span> '
+            : '';
+          const focusText = ai.focus.trim().replace(/（[^（）]*）/g, phrase =>
+            repeatsTable(phrase) && !/[。；：]/.test(phrase) ? '' : phrase);
+          blocks.focus = '<blockquote><strong>' + (review ? '研究范围与领域脉络' : fallback ? '论文定位' : '研究背景') + '</strong>　' + badge + formatInline(focusText) + '</blockquote>';
+        }
+
+        if (str(ai.mechanism)) {
+          blocks.mechanism = '<h3>' + (review ? '💡 研究路线与组织思路' : '💡 核心方法与直观理解') + '</h3>' + renderParagraphs(ai.mechanism, true);
+        }
+
         if (repeatsTable(ai.mechanism)) {
           const rest = ai.mechanism.split(/(?<=。)/).filter(sentence => !repeatsTable(sentence)).join('');
           blocks.mechanism = str(rest) ? '<h3>💡 研究路线与组织思路</h3>' + renderParagraphs(rest, true) : '';
@@ -837,7 +838,9 @@
             '</ul>';
         }
 
-        const terms = itemsOf('terms').filter(t => t && str(t.term) && str(t.meaning));
+        const terms = itemsOf('terms').filter(t => t && str(t.term) && str(t.meaning))
+          .filter(t => !(compact && review && blocks.structure &&
+            rows.some(row => Array.isArray(row) && row[0] === t.term)));
         if (on('关键术语') && terms.length) {
           blocks.terms = '<h3>🔑 关键术语与前置知识</h3><table style="width:100%;border-collapse:collapse;"><tbody>' +
             trimList(terms, 5).map((v, i) =>
