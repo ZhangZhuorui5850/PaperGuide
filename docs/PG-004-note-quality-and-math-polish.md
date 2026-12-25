@@ -59,3 +59,4 @@
 | 2026-12-21 | 已交付（0.3.1） | 完成提交 `bc8e6ee`（`math.js`/`parse.js`/`prompts.js`/`render.js`/`window.xhtml`/`bootstrap.js`/`manifest.json`）与 `19e5b7d`（`math-test.cjs` 16 项、`prompts-parse-test.cjs` 21 项、`render-test.cjs`、`workflow-test.cjs` 18 场景、`trial.js`）。隔离 Zotero 10 真机实测 `pg002-preview-katex ok count=9 display=2 size=100x22 btnBg=rgb(255, 255, 255)`、精简手写区 6 个三级标题。构建 `dist/PaperGuide-0.3.1-dev.xpi`（SHA-256 `955f0374f29564647e803c76740947c49b577cf6920cc77c47df800a8a2ac315`）并安装启用至日常 Zotero 10。 |
 | 2026-12-23 | 复评完成，改动未排期 | 基于 0.3.3 评估两类模板的重点、表达与原文保留范围，仅登记建议。 |
 | 2026-12-23 | 复评补证 | 核对日常提示词与缓存版本，区分旧样本实测和 v3 待验证项。 |
+| 2026-12-25 | D 版离线预览，未排期 | 同一份 v1 缓存按 B 版顺序展示，折叠方法对照表、术语和问题。题名下保留摘要译文、英文原文与 PDF 入口。浏览器已验证摘要独立展开及中英对照，插件未改，Zotero 原生折叠待验证。 |
