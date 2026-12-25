@@ -457,6 +457,7 @@ async function startup({ rootURI }) {
       target,
       menus: [{
         menuType: 'submenu',
+        icon: 'chrome://paperguide/content/icons/icon-32.png',
         onShowing: (e, c) => {
           const mgr = getTaskManager();
           const t = mgr?.getTask() || null;

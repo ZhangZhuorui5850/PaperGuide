@@ -6,7 +6,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:#f3f6f5;color:#183e41;font:14px/1.6 -apple-system,"PingFang SC",sans-serif;display:flex;flex-direction:column;height:100vh}
 header,footer{padding:12px 22px;background:white;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid #dbe4e2}
-b.brand{font:700 22px Georgia;color:#12645d;margin-right:auto}
+b.brand{display:flex;align-items:center;gap:7px;font:700 20px -apple-system,sans-serif;color:#071981;margin-right:auto}
 button,select,input,textarea{font:inherit;color:inherit;background:white;border:1px solid #bfcfcc;border-radius:7px;padding:6px 11px}
 button{cursor:pointer}
 button:hover{background:#edf6f4}
@@ -114,7 +114,7 @@ label{font-weight:600}
 </head>
 <body>
 <header>
-  <b class="brand">PaperGuide</b>
+  <b class="brand"><img src="icons/icon-64.png" width="32" height="32" alt="" />PaperGuide</b>
   <button id="back">笔记预览</button>
   <button id="historyToggle">任务历史</button>
   <button id="settings">阅读设置</button>

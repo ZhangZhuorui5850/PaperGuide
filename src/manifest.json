@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "PaperGuide",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "论文与综述 · 全文图文导读、公式定位、双语笔记、离线重排与分模块刷新",
   "author": "PaperGuide · Personal Edition",
   "icons": {

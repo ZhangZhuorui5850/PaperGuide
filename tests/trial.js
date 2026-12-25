@@ -55,6 +55,7 @@ async function readToolsMenuState(win) {
     )
   );
   assert(pgMenu, 'PaperGuide submenu not found in Tools menu');
+  assert(pgMenu.style.getPropertyValue('--custom-menu-icon-light').includes('icons/icon-32.png'), 'PaperGuide menu icon');
   const subPopup = pgMenu.menupopup || pgMenu.querySelector('menupopup');
   assert(subPopup, 'PaperGuide submenu menupopup not found');
   subPopup.dispatchEvent(new win.Event('popupshowing', { bubbles: true, cancelable: true }));
@@ -236,6 +237,8 @@ async function trial() {
   const pdf = await Zotero.Attachments.importFromFile({ file: testDir + '/sample.pdf', parentItemID: item.id });
   await report('saved ' + pdf.id);
   if (await IOUtils.exists(testDir + '/picker-only')) {
+    const menu = await readToolsMenuState(win);
+    assert(menu.statusLabel === '任务状态：空闲', 'PaperGuide menu status');
     for (let i = 1; i < 7; i++) {
       const path = testDir + '/' + 'LongFilename'.repeat(14) + i + '.pdf';
       await IOUtils.copy(testDir + '/sample.pdf', path);
@@ -246,6 +249,9 @@ async function trial() {
     const w = openDialogWindow(item, null, 'paper');
     const get = id => w.document.getElementById(id);
     await waitFor(() => get('pdfCount')?.textContent === '7 份' && !get('pdf').disabled, 8000, 'picker');
+    const logo = w.document.querySelector(".brand img");
+    assert(logo?.naturalWidth === 64 && logo.clientWidth === 32, "PaperGuide logo");
+    assert(w.document.documentElement.scrollWidth <= w.innerWidth, "window overflow");
     const button = get('pdf'), list = get('pdfList');
     assert(button.title === '请选择正文 PDF', 'ambiguous selection');
     button.click();

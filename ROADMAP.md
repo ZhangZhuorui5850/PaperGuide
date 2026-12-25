@@ -1,12 +1,12 @@
 # 阶段目标与验收清单
 
-[PG-007 项目图标](docs/PG-007-icon.md) · 2 号折纸 P 已接入源码，未发布。
+[PG-007 项目图标](docs/PG-007-icon.md) · 0.3.4 已安装启用，插件列表图标已目视确认，菜单与窗口通过隔离验证。
 
 [PG-006 正文 PDF 选择器](docs/PG-006-pdf-picker.md) · 0.3.3 隔离测试通过，日常 Zotero 已加载并启用，日常菜单待目视复核。
 
 [PG-004 模板复评](docs/PG-004-note-quality-and-math-polish.md) · 0.3.3 论文与综述模板评估完成，调整建议未排期。
 
-当前版本 `0.3.3`。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
+当前版本 `0.3.4`。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
 
 ## 任务管理、公式渲染与稳定性 · 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2（已完成）
 
