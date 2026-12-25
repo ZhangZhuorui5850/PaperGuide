@@ -66,5 +66,7 @@
 
 - [x] 完成多接入路径（官方直连 API / 订阅桥接 / 本机模型 / 自建服务器）的决策矩阵与真实 API 质量复核检查表（[PG-003](docs/PG-003-provider-and-distribution.md)）；实测跨模型对比待单独授权样本与预算后再执行。
 - [x] 完成公开分发基础准备：[MIT 开源协议](LICENSE)、[隐私说明](PRIVACY.md)、[更新清单模板](docs/updates.json.example)、Zotero 10 兼容边界盘点与全新空白 Profile 干净安装真实发布包验证（`0.3.0` 激活无报错）；仓库已公开。
+- [x] [v0.3.5](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.5) 已公开发布并回下载校验。
+- [ ] [PG-003 原生自动更新](docs/PG-003-provider-and-distribution.md) · 下一步，尚未启用。
 
 只在有证据说明新能力改善阅读工作流时推进。当前不引入聊天主界面、强制用户画像或必需的远端服务。

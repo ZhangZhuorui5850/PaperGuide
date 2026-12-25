@@ -1,6 +1,6 @@
 # 版本记录
 
-## 0.3.5 · 2026-12-25
+## [0.3.5](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.5) · 2026-12-25
 
 [PG-007](docs/PG-007-icon.md) 覆盖 macOS 条目菜单对 PaperGuide 图标的隐藏样式，已在隔离库和日常 Zotero 验证。
 
