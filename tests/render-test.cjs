@@ -247,6 +247,35 @@ async function testFullV2PaperNote() {
   const survey = await renderNoteHTML({topItem,pdf,review:true,record:classified,settings:{},Zotero});
   assert(!survey.includes('分为甲类') && !survey.includes('三条路线包括'));
   assert(survey.includes('仍需验证误差') && survey.includes('不能直接比较'));
+  const tableText = 'Table C.2\n% error in λ 1   % error in λ 2\nNu\nNoise 0% 1% 5% 10% 0% 1% 5% 10%\n2000 0.096 0.039 0.190 0.101 0.469 0.008 6.216 6.391';
+  const table = {kind:'table', label:'Table C.2', anchor:'Table C.2', verified:true, page:1,
+    numbers:'在 $N_u=2000$ 时，$\\lambda_1$ 误差在 0%–10% 噪声下为 0.096%–0.190%'};
+  const checkRow = (text, change={}, count=1) => renderNoteHTML({topItem,pdf,Zotero,record:{
+    count,pageTexts:[text],result:{visuals:[{...table,...change}]}
+  }});
+  const warning = await checkRow(tableText);
+  assert(warning.includes('区间冲突') && warning.includes('0.039%') && warning.includes('0.096%'));
+  assert(!(await checkRow(tableText,{numbers:table.numbers.replace('0.096','0.039')})).includes('区间冲突'));
+  assert(!(await checkRow(tableText,{ambiguous:true})).includes('区间冲突'));
+  assert(!(await checkRow(tableText+'\n'+tableText)).includes('区间冲突'));
+  assert(!(await checkRow('')).includes('区间冲突'));
+  assert((await checkRow(tableText.replace('Noise','Time'))).includes('区间待核对'));
+  assert((await checkRow(tableText.replace('0% 1%', '0% 2%'))).includes('区间待核对'));
+  assert(!(await checkRow(tableText.replace('0.039','NA'))).includes('区间冲突'));
+  assert(!(await checkRow(tableText,{},0)).includes('Table C.2'));
+  const mixedReview = {...classified, result:{...classified.result,
+    mechanism:'分为甲类、乙类、丙类。主要局限在样本量。',
+    features:['甲类、乙类、丙类并非互斥，可组成混合方法。']}};
+  const mixedHtml = await renderNoteHTML({topItem,pdf,review:true,record:mixedReview,settings:{},Zotero});
+  assert(!mixedHtml.includes('分为甲类') && mixedHtml.includes('主要局限在样本量') && mixedHtml.includes('并非互斥'));
+  const original = await renderNoteHTML({topItem,pdf,review:true,record:mixedReview,settings:{'导读详略':'完整'},Zotero});
+  assert(original.includes('分为甲类') && original.includes('并非互斥'));
+  const experiments = [...many(6,i=>({kind:'table',verified:true,label:'Table '+i,why:'失效反例'})),
+    {kind:'figure',verified:true,label:'Fig. 9',why:'对照实验'}, {kind:'equation',label:'Eq. 2',formula:'x=y'}];
+  const expHtml = await renderNoteHTML({topItem,pdf,record:{count:2,result:{visuals:experiments}},Zotero});
+  const main = expHtml.split('补充证据')[0];
+  assert(main.includes('Fig. 9') && main.includes('Eq. 2') && main.includes('Table 5'));
+
   const order = ['核心方法与直观理解', '重点图表与公式', '局限与边界条件',
     '相比已有工作的改进', '方法四象限对比', '推荐阅读路线', '关键术语与前置知识',
     '带着问题读原文', 'PaperGuide ·'];

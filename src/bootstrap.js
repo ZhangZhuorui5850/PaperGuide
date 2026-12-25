@@ -2168,7 +2168,7 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
               { type: 'image_url', image_url: { url, ...(provider === 'Gemini' ? {} : { detail: 'high' }) } }
             );
           }
-          const batchSys = M().prompts.safe + '\n本批只提取每页的关键图、表、公式、定量数值、反例及原文短引/坐标框（核心公式须保留原文公式编号与完整 LaTeX 表达式），返回 {"notes":[{"page":1,"evidence":"..."}]}，每页一项。';
+          const batchSys = M().prompts.safe + '逐页保留各主实验图的编号、结论和条件，表格按行记录完整列名、分组、单位及逐列值，不能用首末值概括区间。' + '\n本批只提取每页的关键图、表、公式、定量数值、反例及原文短引/坐标框（核心公式须保留原文公式编号与完整 LaTeX 表达式），返回 {"notes":[{"page":1,"evidence":"..."}]}，每页一项。';
           const resp = await ask(batchSys, blocks);
           live();
           if (!validBatch(resp?.notes, a, b)) {
@@ -2435,7 +2435,7 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request, ta
           blocks.push({ type: 'text', text: '论文资料结束。现在生成完整中文阅读导引。' + M().prompts.shape });
           raw = await ask(instructions, blocks);
         } else {
-          const batchSys = M().prompts.safe + '\n' + prompt + '\n本批只返回 {"notes":[{"page":1,"evidence":"本页章节、图表、公式、论据、反例和术语。核心公式须保留原文公式编号与完整 LaTeX 表达式；保留用于定位的原文短引，含摘要的页面保留完整摘要。"}]}，每页一项。';
+          const batchSys = M().prompts.safe + '逐页保留各主实验图的编号、结论和条件，表格按行记录完整列名、分组、单位及逐列值，不能用首末值概括区间。' + '\n' + prompt + '\n本批只返回 {"notes":[{"page":1,"evidence":"本页章节、图表、公式、论据、反例和术语。核心公式须保留原文公式编号与完整 LaTeX 表达式；保留用于定位的原文短引，含摘要的页面保留完整摘要。"}]}，每页一项。';
           const response = await ask(batchSys, blocks);
           live();
           if (!validBatch(response?.notes, a, b)) {
@@ -3180,7 +3180,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     if (bannerText) {
       bannerText.textContent =
         '检测到旧版提示词（v' + curVer + '）。v' + targetVer +
-        ' 精选阅读路线、分层展示证据并减少综述重复。仅更新匹配旧默认值的分区，保留自定义提示词、服务、模型、密钥与开关。';
+        ' 加强表格极值复核、主实验图保留和综述分类去重。仅更新匹配旧默认值的分区，保留自定义提示词、服务、模型、密钥与开关。';
     }
     const migrateBtn = $('migratePrompts');
     if (migrateBtn) {

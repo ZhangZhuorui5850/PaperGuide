@@ -559,6 +559,60 @@
     return '<p>' + esc(tex) + '</p>';
   }
 
+  // Only compare a complete repeated percentage axis with a unique numeric row.
+  // A page match alone is insufficient to infer units or column boundaries.
+  function tableRangeNote(item, pages) {
+    if (item.kind !== 'table' || !str(item.numbers)) return '';
+    const claim = item.numbers.normalize('NFKC').replace(/\\lambda/g, 'λ').replace(/[$_{}\\\s]/g, '');
+    if (!/\d%[–—~至-]\d/.test(claim)) return '';
+    const uncertain = '区间待核对，请回原表确认列名、单位和极值。';
+    const page = pages?.[item.page - 1];
+    if (!item.verified || item.ambiguous || item.partial || item.multiPage || !str(page)) return uncertain;
+    const lines = page.normalize('NFKC').split(/\r?\n/).map(s => s.trim().replace(/\s+/g, ' '));
+    const caption = String(item.anchor || '').trim();
+    if (!caption) return uncertain;
+    const start = lines.indexOf(caption);
+    if (start < 0 || start !== lines.lastIndexOf(caption)) return uncertain;
+    const end = lines.findIndex((line, i) => i > start && /^(?:Table\s|表\s*\d|Fig\.\s)/i.test(line));
+    const block = lines.slice(start + 1, end < 0 ? undefined : end);
+    const heads = block.filter(s => /^% error in /i.test(s));
+    if (heads.length !== 1) return uncertain;
+    const labels = heads[0].replace(/\s/g, '').split(/%errorin/i).slice(1);
+    const pos = block.indexOf(heads[0]);
+    const rowKey = block[pos + 1]?.replace(/\s/g, '');
+    const [axisName, ...axis] = (block[pos + 2] || '').split(' ');
+    if (!/^noise$/i.test(axisName)) return uncertain;
+    if (!labels.length || axis.length > 256 || labels.some(label => !label)) return uncertain;
+    const width = axis.length / labels.length;
+    if (!rowKey || !Number.isInteger(width) || width < 2 || !axis.every((v,i) =>
+      /^\d+(?:\.\d+)?%$/.test(v) && v === axis[i % width])) return uncertain;
+    const levels = axis.slice(0, width).map(parseFloat);
+    if (levels.some((v,i) => i && v <= levels[i-1])) return uncertain;
+    const messages = [];
+    for (const clause of claim.split(/[。;；]/)) {
+      const parts = clause.match(/^在?([a-zA-Z]+)=(\d+)时?,?([a-zA-Zα-ω]+\d*)误差在(\d+(?:\.\d+)?)%[–—~至-](\d+(?:\.\d+)?)%噪声下(?:为|是)(\d+(?:\.\d+)?)%[–—~至-](\d+(?:\.\d+)?)%/);
+      if (!parts) continue;
+      const [,key,id,label,from,to,low,high] = parts;
+      const group = labels.indexOf(label);
+      if (key !== rowKey || group < 0 || group !== labels.lastIndexOf(label) ||
+          Number(from) !== levels[0] || Number(to) !== levels[width-1]) continue;
+      const rows = block.slice(pos + 3).filter(line => line.startsWith(id + ' '));
+      if (rows.length !== 1) continue;
+      const cells = rows[0].split(' ').slice(1);
+      if (cells.length !== axis.length || !cells.every(v => /^\d+(?:\.\d+)?$/.test(v))) continue;
+      const values = cells.slice(group * width, (group + 1) * width);
+      const nums = values.map(Number);
+      if (!nums.every(Number.isFinite)) continue;
+      const min = nums.indexOf(Math.min(...nums)), max = nums.indexOf(Math.max(...nums));
+      if (Number(low) !== nums[min] || Number(high) !== nums[max]) {
+        messages.push('区间冲突 · 第 ' + item.page + ' 页 ' + key + '=' + id + '，' + label +
+          ' 的原表候选范围为 ' + values[min] + '%–' + values[max] + '%（分别对应 ' +
+          levels[min] + '%、' + levels[max] + '%），请核对原表。');
+      } else messages.push('');
+    }
+    return messages.length ? messages.filter(Boolean).join(' ') : uncertain;
+  }
+
   function renderVisualItem(item, pdf, lib, total, opts) {
     if (!item || typeof item !== 'object' || !str(item.label)) return '';
     const hasReading = str(item.reading);
@@ -595,6 +649,8 @@
         if (hasSupports) lines.push('<strong>作用与边界</strong>：' + formatInline(item.supports.trim()));
       } else {
         if (hasReading) lines.push('<strong>读法</strong>：' + formatInline(item.reading.trim()));
+        const note = tableRangeNote(item, options.pageTexts);
+        if (note) lines.push('<strong style="color:#954510;">' + esc(note) + '</strong>');
         if (hasNumbers) lines.push('<strong>关键数据</strong>：' + formatInline(item.numbers.trim()));
         if (hasSupports) lines.push('<strong>结论与边界</strong>：' + formatInline(item.supports.trim()));
       }
@@ -701,7 +757,11 @@
     };
     choose(v => str(v.formula) && /loss|MSE|损失|目标函数/i.test(v.formula + v.label + v.reading));
     if (!selected.size) choose(v => str(v.formula) || /equation|derivation/.test(v.kind));
-    choose(v => /figure|table/.test(v.kind) && v.verified);
+    // A numerical table cannot replace the experiment's plotted result.
+    choose(v => v.kind === 'figure' && v.verified && /实验|对照|误差|预测|测量|基线/.test([v.reading,v.supports,v.why].join(' ')));
+    if (![...selected].some(e => e.v.kind === 'figure')) choose(v => v.kind === 'figure' && v.verified);
+    if (![...selected].some(e => e.v.kind === 'figure')) choose(v => v.kind === 'figure');
+    if (![...selected].some(e => e.v.kind === 'figure')) choose(v => v.kind === 'table' && v.verified);
     // Prioritize failures even when they occur only in the appendix.
     const risk = v => /反例|失效|恶化|非单调|高噪声|波动剧烈|误差.{0,8}高达/.test(
       [v.why, v.supports, v.numbers].join(' '));
@@ -821,13 +881,28 @@
           blocks.mechanism = '<h3>' + (review ? '💡 研究路线与组织思路' : '💡 核心方法与直观理解') + '</h3>' + renderParagraphs(ai.mechanism, true);
         }
 
-        if (repeatsTable(ai.mechanism)) {
-          const rest = ai.mechanism.split(/(?<=。)/).filter(sentence => !repeatsTable(sentence)).join('');
+        const compactSentence = sentence => {
+          if (!repeatsTable(sentence)) return sentence;
+          // Keep the independent claim after an enumeration, including hybrids.
+          const split = sentence.indexOf('：');
+          if (split > 0 && /路径|分类|分为/.test(sentence.slice(0, split)) &&
+              repeatsTable(sentence.slice(split + 1)) && sentence.includes('；')) {
+            return sentence.slice(0, split) + '（见下表）。';
+          }
+          const tail = sentence.match(/[，,；;](?:并指出|并且|但|且)?((?:三者|各类|这些方法|上述方法|它们|可组合|可构成|可混合|可形成).+)$/);
+          if (tail) return (sentence.match(/^\[[^\]]+\]\s*/)?.[0] || '') + tail[1];
+          if (/互斥|组合|混合|条件|仅当|不适用|优于|低于/.test(sentence)) return sentence;
+          return /分为|归为|包括|分成|划分|路径[：:]|分类[：:]/.test(sentence) ? '' : sentence;
+        };
+        const compactText = text => text.split(/(?<=。)/).map(compactSentence).join('').trim();
+        if (compact && review && blocks.structure && str(ai.mechanism)) {
+          const rest = compactText(ai.mechanism);
           blocks.mechanism = str(rest) ? '<h3>💡 研究路线与组织思路</h3>' + renderParagraphs(rest, true) : '';
         }
-        const features = itemsOf('features').filter(str).filter(text => {
+        const features = itemsOf('features').filter(str).map(text =>
+          compact && review && blocks.structure ? compactText(text) : text
+        ).filter(str).filter(text => {
           if (!compact || !review || !blocks.structure) return true;
-          if (repeatsTable(text)) return false;
           const plain = text.replace(/^\[[^\]]+\]\s*/, '').trim();
           return ![ai.mechanism, ai.focus, ...rows.flat()]
             .some(value => str(value) && value.includes(plain));
@@ -853,11 +928,16 @@
 
         const route = full ? itemsOf('route').filter(p => p && str(p.label) && str(p.why)) : [];
         if (full && on('推荐阅读路线') && route.length) {
+          const routePurpose = why => {
+            if (!repeatsTable(why)) return why;
+            const listed = names.filter(name => why.includes(name));
+            return why.replace('按' + listed.join('、'), '按表中');
+          };
           blocks.route = '<h3>🗺️ 推荐阅读路线</h3><ol>' +
             (compact ? readingStops(route) : route).map(p =>
               '<li>' + wrapParagraphSafe(
                 renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong><br />' +
-                formatInline(p.why.trim())
+                formatInline(routePurpose(p.why.trim()))
               ) + '</li>'
             ).join('') +
             '</ol>';
@@ -865,7 +945,7 @@
 
         if (full && on('重点图表公式')) {
           const visualItems = itemsOf('visuals')
-            .map(v => ({v, html: renderVisualItem(v, pdf, lib, total, { embedCrops })}))
+            .map(v => ({v, html: renderVisualItem(v, pdf, lib, total, { embedCrops, pageTexts: record.pageTexts })}))
             .filter(entry => entry.html);
           if (visualItems.length) {
             const main = keyEvidence(visualItems);

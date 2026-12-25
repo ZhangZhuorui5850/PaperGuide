@@ -300,10 +300,10 @@ async function trial() {
   d.getElementById('settings').click();
   await report('settings ' + d.getElementById('config').value.length);
   d.getElementById('config').value = d.getElementById('config').value
-    .replace('提示词版本=5', '提示词版本=3').replace('[论文提示词]', '[论文提示词]\n自定义规则保留');
+    .replace('提示词版本=6', '提示词版本=3').replace('[论文提示词]', '[论文提示词]\n自定义规则保留');
   d.getElementById('migratePrompts').click();
-  assert(d.getElementById('config').value.includes('提示词版本=5') &&
-    d.getElementById('config').value.includes('自定义规则保留'), 'v5 migration');
+  assert(d.getElementById('config').value.includes('提示词版本=6') &&
+    d.getElementById('config').value.includes('自定义规则保留'), 'v6 migration');
   d.getElementById('apply').click();
   await Zotero.Promise.delay(350);
   await report(d.getElementById('status').textContent);
@@ -353,7 +353,7 @@ async function trial() {
     const first = html.indexOf(review ? '研究范围与领域脉络' : '核心方法与直观理解');
     const evidence = html.indexOf('重点图表与公式');
     assert(first >= 0 && evidence > first && html.indexOf('推荐阅读路线') > evidence, 'PG-004 section order');
-    await report('PG-004 v5 order ok review=' + review);
+    await report('PG-004 v6 order ok review=' + review);
     const key = html.match(/data-attachment-key="([A-Z0-9]{8})"/)?.[1];
     const image = key && await Zotero.Items.getByLibraryAndKeyAsync(item.libraryID, key);
     const checks = {

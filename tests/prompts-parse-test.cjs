@@ -31,7 +31,7 @@ runTest('loads cleanly in vm sandbox exposing globalThis.PG_Prompts and PG_Parse
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/lib/prompts.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/lib/parse.js'), 'utf8'), sandbox);
-  assert.equal(sandbox.PG_Prompts.PROMPT_VERSION, 5);
+  assert.equal(sandbox.PG_Prompts.PROMPT_VERSION, 6);
   assert.equal(sandbox.PG_Parse.CACHE_VERSION, 2);
   assert.equal(typeof sandbox.PG_Prompts.config, 'function');
   assert.equal(typeof sandbox.PG_Parse.clean, 'function');
@@ -68,8 +68,8 @@ const V1_DEFAULTS = `[设置]
 旧版图表提示词内容
 `;
 
-runTest('config() parses v5 defaults for both paper and review modes', () => {
-  assert.equal(Prompts.PROMPT_VERSION, 5);
+runTest('config() parses v6 defaults for both paper and review modes', () => {
+  assert.equal(Prompts.PROMPT_VERSION, 6);
   assert.deepEqual(Prompts.PAPER_TYPES, ['自动', '通用', '理论', '数值计算', '机器学习', '实验实证', '综述', '跨学科']);
   assert.equal(Prompts.providers.DeepSeek, 'https://api.deepseek.com/chat/completions');
   assert.equal(Prompts.providers.OpenAI, 'https://api.openai.com/v1/chat/completions');
@@ -87,12 +87,12 @@ runTest('config() parses v5 defaults for both paper and review modes', () => {
   assert.equal(paperCfg.embedCrops, false);
   assert.equal(paperCfg.handsMode, 'compact');
   assert.equal(paperCfg.settings['手写区模板'], '精简');
-  assert.equal(paperCfg.promptVersion, 5);
+  assert.equal(paperCfg.promptVersion, 6);
   assert.match(paperCfg.prompt, /最多5处/);
   assert.match(paperCfg.prompt, /最多2个/);
   assert.equal(Prompts.config(Prompts.defaults.replace('导读详略=精选','导读详略=完整'),false).prompt, paperCfg.prompt);
   assert.throws(() => Prompts.config(Prompts.defaults.replace('导读详略=精选','导读详略=未知'),false));
-  assert(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=5','提示词版本=4')));
+  assert(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=6','提示词版本=4')));
   assert.equal(paperCfg.historyEnabled, true);
   assert.equal(paperCfg.historyLimit, 30);
   assert.equal(paperCfg.historyRetentionDays, 30);
@@ -243,7 +243,7 @@ runTest('config() rejects invalid provider, model, temp, scope, paperType, and t
   assert.throws(() => Prompts.config(Prompts.defaults.replace('论文结构=自动', '论文结构=玄学'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('嵌入关键原图=关闭', '嵌入关键原图=是'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('手写区模板=精简', '手写区模板=极简'), false));
-  assert.throws(() => Prompts.config(Prompts.defaults.replace('提示词版本=5', '提示词版本=abc'), false));
+  assert.throws(() => Prompts.config(Prompts.defaults.replace('提示词版本=6', '提示词版本=abc'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('任务历史=开启', '任务历史=maybe'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=0'), false));
   assert.throws(() => Prompts.config(Prompts.defaults.replace('历史保留条数=30', '历史保留条数=201'), false));
@@ -256,17 +256,17 @@ runTest('config() rejects invalid provider, model, temp, scope, paperType, and t
 // ---------------------------------------------------------------------------
 // 2. needsPromptMigration() & migratePromptDefaults()
 // ---------------------------------------------------------------------------
-runTest('needsPromptMigration() detects v1/v2 vs v5', () => {
+runTest('needsPromptMigration() detects v1/v2 vs v6', () => {
   assert.equal(Prompts.needsPromptMigration(V1_DEFAULTS), true);
   assert.equal(Prompts.needsPromptMigration(V2_021_SETTINGS), true);
   assert.equal(Prompts.needsPromptMigration(Prompts.defaults), false);
-  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=5', '提示词版本=1')), true);
-  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=5', '提示词版本=2')), true);
-  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=5', '提示词版本=3')), true);
+  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=6', '提示词版本=1')), true);
+  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=6', '提示词版本=2')), true);
+  assert.equal(Prompts.needsPromptMigration(Prompts.defaults.replace('提示词版本=6', '提示词版本=3')), true);
   assert.equal(Prompts.needsPromptMigration(''), false);
 });
 
-runTest('migratePromptDefaults() upgrades v1 and v2 prompts to v5 while preserving custom user settings & extra sections', () => {
+runTest('migratePromptDefaults() upgrades v1 and v2 prompts to v6 while preserving custom user settings & extra sections', () => {
   const mixed = V1_DEFAULTS.replace('旧版论文提示词内容', '# 自定义规则\n  原样保留我的表达')
     .replace('旧版综述提示词内容', '说明范围、文献组织逻辑和研究分支。沿用作者的分类维度，解释路线间差异；没有明确分类时说明实际结构，切勿强加分类。优先推荐分类框架图、路线对比表和开放问题。若正文与参考文献能相互核实，给出2至4篇文中重点讨论的原始研究，注明作者、年份、题名、引用编号、作用和出处页。无法核实就省略。围绕分类标准、可比性、争议和原始证据提出问题。');
   const upgraded = Prompts.migratePromptDefaults(mixed);
@@ -289,8 +289,8 @@ runTest('migratePromptDefaults() upgrades v1 and v2 prompts to v5 while preservi
   assert.equal(cfgPaper.settings['引导问题'], '关闭');
   assert.equal(cfgPaper.settings['推荐阅读路线'], '开启');
 
-  // Upgraded v5 metadata & defaults
-  assert.equal(cfgPaper.promptVersion, 5);
+  // Upgraded v6 metadata & defaults
+  assert.equal(cfgPaper.promptVersion, 6);
   assert.equal(cfgPaper.paperType, 'auto');
   assert.equal(cfgPaper.embedCrops, false);
   assert.equal(cfgPaper.handsMode, 'compact');
@@ -306,14 +306,14 @@ runTest('migratePromptDefaults() upgrades v1 and v2 prompts to v5 while preservi
   assert.match(cfgReview.prompt, /旧版综述提示词内容/);
   assert.equal(Prompts.migratePromptDefaults(migrated), migrated);
 
-  // v2 -> v5 preserves user's custom settings, history config, custom handsMode, and extra custom sections
+  // v2 -> v6 preserves user's custom settings, history config, custom handsMode, and extra custom sections
   const v2WithExtra =
     V2_021_SETTINGS.replace('本地缓存=开启', '本地缓存=开启\n任务历史=关闭\n历史保留条数=80\n手写区模板=完整') +
     '\n[我的学科补充]\n保留自定义分区内容\n';
   const migratedV2 = Prompts.migratePromptDefaults(v2WithExtra);
   assert.equal(Prompts.needsPromptMigration(migratedV2), false);
   const cfgV2 = Prompts.config(migratedV2, false);
-  assert.equal(cfgV2.promptVersion, 5);
+  assert.equal(cfgV2.promptVersion, 6);
   assert.equal(cfgV2.provider, 'OpenAI');
   assert.equal(cfgV2.model, 'gpt-4.1');
   assert.equal(cfgV2.paperType, 'numerical');
@@ -367,6 +367,9 @@ runTest('buildPartialPrompt() generates targeted system and user prompts for eac
   assert.match(v.system, /标准 LaTeX/);
   assert.match(v.system, /"formula":/);
   assert.match(v.system, /至少 1 至 2 项/);
+  assert.match(v.system, /禁止用首末列代替极值/);
+  assert.match(v.system, /主实验图/);
+  assert.match(Prompts.buildInstructions(Prompts.config(Prompts.defaults,true)), /只有表格列出分支名称/);
   assert.match(v.user, /§3\.1 连续时间模型/);
 
   const g = Prompts.buildPartialPrompt('guide', cfg, existing);
