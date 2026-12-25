@@ -165,13 +165,13 @@ jobs:
           for attempt in 1 2 3 4 5 6; do
             if BODY=$(curl -fsSL -H 'Cache-Control: no-cache' "${UPDATE_URL}?cb=$(date +%s)"); then
               if python3 - "$BODY" "$VERSION" "$EXPECTED_HASH" <<'PY'
-import json, sys
-doc = json.loads(sys.argv[1])
-version, expected_hash = sys.argv[2], sys.argv[3]
-updates = doc["addons"]["paperguide@local.zotero"]["updates"]
-matches = [u for u in updates if u.get("version") == version and u.get("update_hash") == expected_hash]
-sys.exit(0 if len(matches) == 1 else 1)
-PY
+          import json, sys
+          doc = json.loads(sys.argv[1])
+          version, expected_hash = sys.argv[2], sys.argv[3]
+          updates = doc["addons"]["paperguide@local.zotero"]["updates"]
+          matches = [u for u in updates if u.get("version") == version and u.get("update_hash") == expected_hash]
+          sys.exit(0 if len(matches) == 1 else 1)
+          PY
               then
                 echo "Verified live ${UPDATE_URL} contains ${VERSION} (${EXPECTED_HASH})"
                 exit 0
