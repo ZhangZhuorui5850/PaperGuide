@@ -263,6 +263,28 @@ async function testFullV2PaperNote() {
   assert((await checkRow(tableText.replace('0% 1%', '0% 2%'))).includes('区间待核对'));
   assert(!(await checkRow(tableText.replace('0.039','NA'))).includes('区间冲突'));
   assert(!(await checkRow(tableText,{},0)).includes('Table C.2'));
+  const whole = tableText + '\n3000 0 . 020 0.040 0.200 0.100 0.469 0.008 6.216 6.391';
+  const range = {numbers:'λ1 误差最小 0.039%（Nu=2000,1% 噪声），最大 0.190%（Nu=2000,5% 噪声）'};
+  const alert = await checkRow(whole, range);
+  assert(alert.includes('区间冲突') && alert.includes('0.020%') && alert.includes('3000'));
+  assert(!(await checkRow(whole.replace('0.040','NA'),range)).includes('区间冲突'));
+  assert(!(await checkRow(whole,{numbers:'λ1误差在0.020%至0.200%之间'})).includes('待核对'));
+  assert((await checkRow(whole,{numbers:'λ1误差在0.020%至0.200%之间（最大出现在Nu=2000,5%噪声）'})).includes('区间冲突'));
+  const caption = 'Fig. 1 | Neural network architectures.';
+  const sample = {count:2,pageTexts:[caption,'Fig. 2. Predicted solution.'],result:{
+    structure:classified.result.structure,
+    mechanism:'引入三类偏置：甲类（A）、乙类（B）与丙类（C）。三类可混合。',
+    terms:[{term:'乙类（B）',meaning:'保留定义；本文将其与甲类、丙类并列为三条路径。'}],
+    route:[{label:'Overview',why:'按甲类、乙类、丙类三条路线比较。'}],
+    visuals:[{kind:'figure',label:'Fig. 2',why:'实验'}]}};
+  const preview = (record,settings={}) => renderNoteHTML({topItem,pdf,review:true,record,settings,Zotero});
+  const condensed = await preview(sample);
+  assert.equal(condensed.match(/甲类/g).length,1);
+  assert(condensed.includes('可混合') && condensed.includes('保留定义') && condensed.includes('page=1'));
+  assert(condensed.includes('图注定位') && !condensed.includes('Predicted solution'));
+  assert(!(await preview({...sample,pageTexts:[caption,caption]})).includes('图注定位'));
+  assert(!(await preview(sample,{'重点图表公式':'关闭'})).includes('图注定位'));
+  assert((await preview(sample,{'导读详略':'完整'})).includes('甲类（A）'));
   const mixedReview = {...classified, result:{...classified.result,
     mechanism:'分为甲类、乙类、丙类。主要局限在样本量。',
     features:['甲类、乙类、丙类并非互斥，可组成混合方法。']}};

@@ -561,10 +561,47 @@
 
   // Only compare a complete repeated percentage axis with a unique numeric row.
   // A page match alone is insufficient to infer units or column boundaries.
+  // Accept only complete rectangular groups with a monotonic numeric row axis.
+  function wholeTableRange(clause, lines, labels, levels, rowKey) {
+    const pair = clause.match(/^([a-zA-Zα-ω]+\d*)误差在(\d+(?:\.\d+)?)%[–—~至-](\d+(?:\.\d+)?)%之间(?:\(最大出现在([^)]*)\))?(?=,|$)/);
+    const extrema = clause.match(/^([a-zA-Zα-ω]+\d*)误差最小(\d+(?:\.\d+)?)%\(([^)]*)\),最大(\d+(?:\.\d+)?)%\(([^)]*)\)$/);
+    if (!pair && !extrema) return null;
+    const [,label,low] = pair || extrema;
+    const high = pair ? pair[3] : extrema[4];
+    const minAt = extrema?.[3], maxAt = pair ? pair[4] : extrema[5];
+    const group = labels.indexOf(label);
+    if (group < 0 || labels.lastIndexOf(label) !== group || lines.length < 2) return null;
+    let min, max, previous = -Infinity;
+    const width = levels.length;
+    for (const line of lines) {
+      const [id,...cells] = line.replace(/(\d) \. (?=\d)/g,'$1.').split(' ');
+      if (cells.length !== width * labels.length || ![id,...cells].every(v =>
+        /^\d+(?:\.\d+)?$/.test(v) && Number.isFinite(Number(v))) || Number(id) <= previous) return null;
+      previous = Number(id);
+      cells.slice(group * width, group * width + width).forEach((value,i) => {
+        const point = {value, id, noise:levels[i]};
+        if (!min || +value < +min.value) min = point;
+        else if (+value === +min.value) min.tied = true;
+        if (!max || +value > +max.value) max = point;
+        else if (+value === +max.value) max.tied = true;
+      });
+    }
+    // Some PDF text layers map the delta in the time gap to U+0005.
+    const key = rowKey === '\u0005t' ? 'Δt' : rowKey;
+    if (!/^[a-zA-ZΔ]+$/.test(key)) return null;
+    const at = p => key + '=' + p.id + ',' + p.noise + '%噪声';
+    if ([minAt,maxAt].some(value => value && !value.startsWith(key + '='))) return null;
+    if ((minAt && min.tied) || (maxAt && max.tied)) return null;
+    if (+low === +min.value && +high === +max.value &&
+        (!minAt || minAt === at(min)) && (!maxAt || maxAt === at(max))) return '';
+    return '区间冲突 · ' + label + ' 全表候选范围为 ' + min.value + '%–' + max.value +
+      '%（' + at(min) + '、' + at(max) + '），请核对原表。';
+  }
+
   function tableRangeNote(item, pages) {
     if (item.kind !== 'table' || !str(item.numbers)) return '';
-    const claim = item.numbers.normalize('NFKC').replace(/\\lambda/g, 'λ').replace(/[$_{}\\\s]/g, '');
-    if (!/\d%[–—~至-]\d/.test(claim)) return '';
+    const claim = item.numbers.normalize('NFKC').replace(/\\lambda/g, 'λ').replace(/\\Delta/g, 'Δ').replace(/[$_{}\\\s]/g, '');
+    if (!/误差最小|\d%[–—~至-]\d/.test(claim)) return '';
     const uncertain = '区间待核对，请回原表确认列名、单位和极值。';
     const page = pages?.[item.page - 1];
     if (!item.verified || item.ambiguous || item.partial || item.multiPage || !str(page)) return uncertain;
@@ -590,6 +627,11 @@
     if (levels.some((v,i) => i && v <= levels[i-1])) return uncertain;
     const messages = [];
     for (const clause of claim.split(/[。;；]/)) {
+      const whole = wholeTableRange(clause, block.slice(pos + 3).filter(Boolean), labels, levels, rowKey);
+      if (whole !== null) {
+        messages.push(whole);
+        continue;
+      }
       const parts = clause.match(/^在?([a-zA-Z]+)=(\d+)时?,?([a-zA-Zα-ω]+\d*)误差在(\d+(?:\.\d+)?)%[–—~至-](\d+(?:\.\d+)?)%噪声下(?:为|是)(\d+(?:\.\d+)?)%[–—~至-](\d+(?:\.\d+)?)%/);
       if (!parts) continue;
       const [,key,id,label,from,to,low,high] = parts;
@@ -748,6 +790,36 @@
     return route.filter(r => chosen.has(r));
   }
 
+  // Only standalone, unique captions. Never treat a caption as model evidence.
+  function missingFigures(pages, visuals, pdf, lib, total) {
+    if (!Array.isArray(pages) || !Number.isInteger(total) || total <= 0 || !pdf?.key) return '';
+    const known = new Set();
+    for (const {v} of visuals) {
+      for (const text of [v.label, v.anchor]) {
+        const id = String(text || '').match(/^(?:fig(?:ure)?\.?|图)\s*(\d+)(?!\d)/i);
+        if (id) known.add(id[1]);
+      }
+    }
+    const captions = new Map();
+    pages.forEach((page, i) => {
+      if (!str(page) || i >= total) return;
+      for (const line of page.split(/\r?\n/)) {
+        const match = line.trim().match(/^Fig(?:ure)?\.?\s+([1-9]\d*)\s*[.|:]\s+(.{5,})$/i);
+        if (!match) continue;
+        const [,id,title] = match;
+        const text = title.replace(/\s+/g, ' ').split(/\.\s+|:\s+Top:/)[0];
+        captions.set(id, captions.has(id) ? null : {id, text, page:i + 1, verified:true});
+      }
+    });
+    const priority = f => /architectur|framework|schematic|架构/i.test(f.text) ? 2 :
+      /experiment|prediction|solution|equation|comparison|实验/i.test(f.text) ? 1 : 0;
+    const links = [...captions.values()].filter(f => f && !known.has(f.id))
+      .sort((a,b) => priority(b) - priority(a)).slice(0, 4)
+      .map(f => 'Fig. ' + f.id + ' · ' + esc(f.text.length > 80 ? f.text.slice(0,80) + '…' : f.text) +
+        '　' + renderTargetLinks(f,pdf,lib,total));
+    return links.length ? '<h3>图注定位（未单列解读）</h3><p>' + links.join('<br />') + '</p>' : '';
+  }
+
   function keyEvidence(entries) {
     if (entries.length <= 5) return new Set(entries);
     const selected = new Set();
@@ -757,6 +829,7 @@
     };
     choose(v => str(v.formula) && /loss|MSE|损失|目标函数/i.test(v.formula + v.label + v.reading));
     if (!selected.size) choose(v => str(v.formula) || /equation|derivation/.test(v.kind));
+    choose(v => v.kind === 'figure' && v.verified && /架构|框架|architectur|framework/i.test(v.label));
     // A numerical table cannot replace the experiment's plotted result.
     choose(v => v.kind === 'figure' && v.verified && /实验|对照|误差|预测|测量|基线/.test([v.reading,v.supports,v.why].join(' ')));
     if (![...selected].some(e => e.v.kind === 'figure')) choose(v => v.kind === 'figure' && v.verified);
@@ -884,7 +957,12 @@
         const compactSentence = sentence => {
           if (!repeatsTable(sentence)) return sentence;
           // Keep the independent claim after an enumeration, including hybrids.
+          if (/仅当|不适用|优于|低于|实验|样本|噪声|仅在|前提|受限/.test(sentence)) return sentence;
           const split = sentence.indexOf('：');
+          if (split > 0 && /引入.+类|分为.+类/.test(sentence.slice(0,split)) &&
+              repeatsTable(sentence.slice(split + 1)) && /^[^。；]+（[^）]+）(?:[、与和及][^（）]+（[^）]+）)+。?$/.test(sentence.slice(split + 1))) {
+            return sentence.slice(0, split) + '（见下表）。';
+          }
           if (split > 0 && /路径|分类|分为/.test(sentence.slice(0, split)) &&
               repeatsTable(sentence.slice(split + 1)) && sentence.includes('；')) {
             return sentence.slice(0, split) + '（见下表）。';
@@ -892,6 +970,9 @@
           const tail = sentence.match(/[，,；;](?:并指出|并且|但|且)?((?:三者|各类|这些方法|上述方法|它们|可组合|可构成|可混合|可形成).+)$/);
           if (tail) return (sentence.match(/^\[[^\]]+\]\s*/)?.[0] || '') + tail[1];
           if (/互斥|组合|混合|条件|仅当|不适用|优于|低于/.test(sentence)) return sentence;
+          if (sentence.includes('并以') && repeatsTable(sentence.split('并以').at(-1))) {
+            return sentence.replace(/，并以[^，。]+三条路径组织现有方法。$/, '。');
+          }
           return /分为|归为|包括|分成|划分|路径[：:]|分类[：:]/.test(sentence) ? '' : sentence;
         };
         const compactText = text => text.split(/(?<=。)/).map(compactSentence).join('').trim();
@@ -913,6 +994,13 @@
             '</ul>';
         }
 
+        const termMeaning = t => {
+          if (!compact || !review || !blocks.structure || !names.includes(t.term.split(/[（(]/)[0].trim())) return t.meaning;
+          const parts = t.meaning.split('；');
+          const tail = parts.at(-1);
+          return parts.length > 1 && /^本文将其与[^，；。]+并列为[一二三四五六]+条[^，；。]+。?$/.test(tail) &&
+            names.filter(n => tail.includes(n)).length >= 2 ? parts.slice(0,-1).join('；') + '。' : t.meaning;
+        };
         const terms = itemsOf('terms').filter(t => t && str(t.term) && str(t.meaning))
           .filter(t => !(compact && review && blocks.structure &&
             rows.some(row => Array.isArray(row) && row[0] === t.term)));
@@ -921,7 +1009,7 @@
             trimList(terms, 5).map((v, i) =>
               '<tr><td style="background-color:' + (i % 2 ? '#f8f6fc' : '#efeaf8') +
               ';color:#382955;padding:6px 8px;word-break:normal;overflow-wrap:break-word;"><strong>' +
-              formatInline(v.term.trim()) + '</strong><br />' + formatInline(v.meaning.trim()) + '</td></tr>'
+              formatInline(v.term.trim()) + '</strong><br />' + formatInline(termMeaning(v).trim()) + '</td></tr>'
             ).join('') +
             '</tbody></table>';
         }
@@ -930,8 +1018,10 @@
         if (full && on('推荐阅读路线') && route.length) {
           const routePurpose = why => {
             if (!repeatsTable(why)) return why;
-            const listed = names.filter(name => why.includes(name));
-            return why.replace('按' + listed.join('、'), '按表中');
+            return why.replace(/按([^，。；]{1,80})三条(路线|路径)/g, (all, list, kind) => {
+              const parts = list.split(/[、与和]/);
+              return new Set(parts).size === 3 && parts.every(n => names.includes(n)) ? '按表中三条' + kind : all;
+            });
           };
           blocks.route = '<h3>🗺️ 推荐阅读路线</h3><ol>' +
             (compact ? readingStops(route) : route).map(p =>
@@ -947,6 +1037,7 @@
           const visualItems = itemsOf('visuals')
             .map(v => ({v, html: renderVisualItem(v, pdf, lib, total, { embedCrops, pageTexts: record.pageTexts })}))
             .filter(entry => entry.html);
+          const figures = missingFigures(record.pageTexts, visualItems, pdf, lib, total);
           if (visualItems.length) {
             const main = keyEvidence(visualItems);
             const group = primary => visualItems.filter(e => main.has(e) === primary).map(e => e.html).join('');
@@ -955,6 +1046,7 @@
               blocks.extra = '<h3>📎 补充证据</h3><ol>' + group(false) + '</ol>';
             }
           }
+          if (figures) blocks.visuals = (blocks.visuals || '') + figures;
         }
 
         const papers = (review && full) ? itemsOf('papers').filter(p => p && str(p.label) && str(p.why)) : [];
