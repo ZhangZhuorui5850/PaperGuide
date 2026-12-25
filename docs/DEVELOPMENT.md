@@ -1,6 +1,6 @@
 # 开发与验证
 
-当前是原生 JavaScript + XHTML 的 Zotero 10 插件，无第三方运行依赖，发布包按白名单包含 9 个文件（`bootstrap.js`、`window.xhtml`、`manifest.json` 及 `lib/` 下 6 个纯模块）。没有单独服务器，无需运行旧 Swift 工具或安装其他 AI 插件。早期设计稿包含未采用的技术选型。
+当前是原生 JavaScript + XHTML 的 Zotero 10 插件，无第三方运行依赖，发布包按白名单包含 17 个文件（`bootstrap.js`、`window.xhtml`、`manifest.json`、`icons/` 下 8 张 PNG 及 `lib/` 下 6 个纯模块）。没有单独服务器，无需运行旧 Swift 工具或安装其他 AI 插件。早期设计稿包含未采用的技术选型。
 
 ## 代码导航
 

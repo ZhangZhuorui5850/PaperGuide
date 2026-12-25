@@ -1,5 +1,7 @@
 # 阶段目标与验收清单
 
+[PG-007 项目图标](docs/PG-007-icon.md) · 2 号折纸 P 已接入源码，未发布。
+
 [PG-006 正文 PDF 选择器](docs/PG-006-pdf-picker.md) · 0.3.3 隔离测试通过，日常 Zotero 已加载并启用，日常菜单待目视复核。
 
 [PG-004 模板复评](docs/PG-004-note-quality-and-math-polish.md) · 0.3.3 论文与综述模板评估完成，调整建议未排期。

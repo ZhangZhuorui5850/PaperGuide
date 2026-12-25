@@ -4,6 +4,16 @@
   "version": "0.3.3",
   "description": "论文与综述 · 全文图文导读、公式定位、双语笔记、离线重排与分模块刷新",
   "author": "PaperGuide · Personal Edition",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "64": "icons/icon-64.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png",
+    "256": "icons/icon-256.png",
+    "512": "icons/icon-512.png"
+  },
   "applications": {
     "zotero": {
       "id": "paperguide@local.zotero",

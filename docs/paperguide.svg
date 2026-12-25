@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>PaperGuide</title>
+  <rect width="128" height="128" rx="30" fill="#fff2d7"/>
+  <path fill="#0b31f5" d="M28 40 48 20H86L106 40V60L86 80H52V112L40 102 28 112Z"/>
+  <path fill="#fff2d7" d="M52 40H84V60H52Z"/>
+  <path fill="#071981" d="M52 60H84L52 80Z"/>
+</svg>

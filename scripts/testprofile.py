@@ -47,6 +47,7 @@ static_files = (
     'lib/parse.js',
     'lib/render.js',
     'lib/tasks.js',
+    *json.loads((src / "manifest.json").read_text(encoding="utf-8"))["icons"].values(),
 )
 with zipfile.ZipFile(p / 'extensions/paperguide@local.zotero.xpi', 'w', zipfile.ZIP_DEFLATED) as z:
     for rel in static_files:
