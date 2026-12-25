@@ -669,6 +669,49 @@
     return /[\u4e00-\u9fff]/.test(s) && ((s.match(/[\u4e00-\u9fff]/g) || []).length > Math.min(6, s.trim().length / 3));
   }
 
+  // Choose complementary stops in reading order, without rewriting cache records.
+  function readingStops(route) {
+    if (route.length <= 5) return route;
+    const chosen = new Set();
+    for (const topic of [
+      /setup|principle|framework|框架|问题定义/i,
+      /method|model|methodology|方法|模型/i,
+      /discrete|alternative|comparison|离散|对照/i,
+      /result|experiment|example|application|实验|应用/i,
+      /limitation|outlook|discussion|局限|展望/i,
+      /appendix|supplement|附录/i,
+    ]) {
+      if (chosen.size === 5) break;
+      const match = route.find(r => r.verified && !chosen.has(r) && topic.test(r.label));
+      if (match) chosen.add(match);
+    }
+    for (const item of [...route.filter(r => r.verified), ...route]) {
+      if (chosen.size === 5) break;
+      chosen.add(item);
+    }
+    return route.filter(r => chosen.has(r));
+  }
+
+  function keyEvidence(entries) {
+    if (entries.length <= 5) return new Set(entries);
+    const selected = new Set();
+    const choose = predicate => {
+      const found = entries.find(({v}) => predicate(v));
+      if (found) selected.add(found);
+    };
+    choose(v => str(v.formula) && /loss|MSE|损失|目标函数/i.test(v.formula + v.label + v.reading));
+    if (!selected.size) choose(v => str(v.formula) || /equation|derivation/.test(v.kind));
+    choose(v => /figure|table/.test(v.kind) && v.verified);
+    // Prioritize failures even when they occur only in the appendix.
+    const risk = v => /反例|失效|恶化|非单调|高噪声|波动剧烈|误差.{0,8}高达/.test(
+      [v.why, v.supports, v.numbers].join(' '));
+    for (const e of [...entries.filter(e => risk(e.v)).reverse(), ...entries]) {
+      if (selected.size === 5) break;
+      selected.add(e);
+    }
+    return selected;
+  }
+
   async function renderNoteHTML(arg0, pdfArg, reviewArg, recordArg, settingsArg, zoteroArg) {
     let ctx;
     if (arg0 && typeof arg0 === 'object' && 'topItem' in arg0 && typeof arg0.getField !== 'function') {
@@ -751,6 +794,8 @@
       if (!ai.translationOnly) {
         const itemsOf = k => (Array.isArray(ai[k]) ? ai[k] : []);
         const blocks = {};
+        const compact = settings['导读详略'] !== '完整';
+        const trimList = (list, limit) => compact ? list.slice(0, limit) : list;
 
         const fallback = !review && (!str(ai.mechanism) || !str(zh || abs));
         if (str(ai.focus) && (review || fallback || ![ai.mechanism, zh, abs].includes(ai.focus.trim()))) {
@@ -767,9 +812,27 @@
 
         blocks.structure = renderStructure(ai.structure);
 
-        const features = itemsOf('features').filter(str);
+        // When the table already names the same branches, keep its comparison
+        // and suppress redundant enumerations only in the compact view.
+        const rows = Array.isArray(ai.structure?.rows) ? ai.structure.rows : [];
+        const names = rows.map(row => Array.isArray(row) && str(row[0])
+          ? row[0].split(/[（(]/)[0].trim() : '').filter(name => name.length >= 2);
+        const repeatsTable = text => compact && review && blocks.structure && str(text) &&
+          !/[无不]法|不宜|失效|反例|风险|局限|不能|\$|\d%/.test(text) &&
+          new Set(names.filter(name => text.includes(name))).size >= 3;
+        if (repeatsTable(ai.mechanism)) {
+          const rest = ai.mechanism.split(/(?<=。)/).filter(sentence => !repeatsTable(sentence)).join('');
+          blocks.mechanism = str(rest) ? '<h3>💡 研究路线与组织思路</h3>' + renderParagraphs(rest, true) : '';
+        }
+        const features = itemsOf('features').filter(str).filter(text => {
+          if (!compact || !review || !blocks.structure) return true;
+          if (repeatsTable(text)) return false;
+          const plain = text.replace(/^\[[^\]]+\]\s*/, '').trim();
+          return ![ai.mechanism, ai.focus, ...rows.flat()]
+            .some(value => str(value) && value.includes(plain));
+        });
         if (features.length) {
-          blocks.features = '<h3>' + (review ? '🗂 领域框架与分类思路' : '✨ 相比已有工作的改进') + '</h3><ul>' +
+          blocks.features = '<h3>' + (review ? (blocks.structure ? '🗂 补充比较与适用条件' : '🗂 领域框架与分类思路') : '✨ 相比已有工作的改进') + '</h3><ul>' +
             features.map(v => '<li>' + wrapParagraphSafe(formatInline(v.trim())) + '</li>').join('') +
             '</ul>';
         }
@@ -777,7 +840,7 @@
         const terms = itemsOf('terms').filter(t => t && str(t.term) && str(t.meaning));
         if (on('关键术语') && terms.length) {
           blocks.terms = '<h3>🔑 关键术语与前置知识</h3><table style="width:100%;border-collapse:collapse;"><tbody>' +
-            terms.map((v, i) =>
+            trimList(terms, 5).map((v, i) =>
               '<tr><td style="background-color:' + (i % 2 ? '#f8f6fc' : '#efeaf8') +
               ';color:#382955;padding:6px 8px;word-break:normal;overflow-wrap:break-word;"><strong>' +
               formatInline(v.term.trim()) + '</strong><br />' + formatInline(v.meaning.trim()) + '</td></tr>'
@@ -788,7 +851,7 @@
         const route = full ? itemsOf('route').filter(p => p && str(p.label) && str(p.why)) : [];
         if (full && on('推荐阅读路线') && route.length) {
           blocks.route = '<h3>🗺️ 推荐阅读路线</h3><ol>' +
-            route.map(p =>
+            (compact ? readingStops(route) : route).map(p =>
               '<li>' + wrapParagraphSafe(
                 renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong><br />' +
                 formatInline(p.why.trim())
@@ -799,10 +862,15 @@
 
         if (full && on('重点图表公式')) {
           const visualItems = itemsOf('visuals')
-            .map(v => renderVisualItem(v, pdf, lib, total, { embedCrops }))
-            .filter(Boolean);
+            .map(v => ({v, html: renderVisualItem(v, pdf, lib, total, { embedCrops })}))
+            .filter(entry => entry.html);
           if (visualItems.length) {
-            blocks.visuals = '<h3>📐 重点图表与公式</h3><ol>' + visualItems.join('') + '</ol>';
+            const main = keyEvidence(visualItems);
+            const group = primary => visualItems.filter(e => main.has(e) === primary).map(e => e.html).join('');
+            blocks.visuals = '<h3>📐 重点图表与公式</h3><ol>' + group(true) + '</ol>';
+            if (main.size < visualItems.length) {
+              blocks.extra = '<h3>📎 补充证据</h3><ol>' + group(false) + '</ol>';
+            }
           }
         }
 
@@ -821,7 +889,7 @@
         const questions = itemsOf('questions').filter(str);
         if (on('引导问题') && questions.length) {
           blocks.questions = '<h3>' + (review ? '🔎 比较与追读问题' : '🔎 带着问题读原文') + '</h3><ol>' +
-            questions.map(q => '<li>' + wrapParagraphSafe(formatInline(q.trim())) + '</li>').join('') +
+            trimList(questions, 2).map(q => '<li>' + wrapParagraphSafe(formatInline(q.trim())) + '</li>').join('') +
             '</ol>';
         }
 
@@ -829,10 +897,14 @@
         const order = review
           ? ['focus', 'mechanism', 'structure', 'features', 'visuals', 'limits', 'papers']
           : [fallback && 'focus', 'mechanism', 'visuals', 'limits', 'features', 'structure', !fallback && 'focus'];
-        const sections = order.concat(['route', 'terms', 'questions']).map(key => blocks[key]).filter(Boolean);
+        const sections = order.concat(['route', 'extra', 'terms', 'questions']).map(key => blocks[key]).filter(Boolean);
 
         // 11. Technical & status footer at the END of the AI guide
         const footerParts = ['PaperGuide'];
+        if (compact && ((blocks.route && route.length > 5) || (blocks.terms && terms.length > 5) ||
+            (blocks.questions && questions.length > 2))) {
+          footerParts.push('已精选显示，设置「导读详略=完整」后可离线重排查看全部');
+        }
         if (str(model)) footerParts.push(model.trim());
         if (str(provider)) footerParts.push(provider.trim());
         footerParts.push(

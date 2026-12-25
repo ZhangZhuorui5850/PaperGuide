@@ -218,6 +218,35 @@ async function testFullV2PaperNote() {
 
   const html = await renderNoteHTML({ topItem, pdf, review: false, record, settings, Zotero });
 
+  const many = (n, fn) => Array.from({length:n}, (_,i) => fn(i));
+  const dense = {...record, result: {...record.result,
+    route: many(11, i => ({label:'SectionX'+i+'x', why:'核对章节', verified:true, page:i+1})),
+    terms: many(9, i => ({term:'TermX'+i, meaning:'含义'})),
+    questions: many(6, i => 'QuestionX'+i),
+    visuals: many(8, i => ({kind:i===0?'equation':'figure', label:'EvidenceX'+i, why:i===7?'高噪声失效反例':'解释'}))
+  }};
+  const show = opts => renderNoteHTML({topItem,pdf,record:dense,settings:opts,Zotero});
+  const short = await show({});
+  assert.equal(short.match(/SectionX/g).length,5);
+  assert.equal(short.match(/TermX/g).length,5);
+  assert.equal(short.match(/QuestionX/g).length,2);
+  assert.equal(short.match(/EvidenceX/g).length,8);
+  assert(short.indexOf('EvidenceX7') < short.indexOf('补充证据'));
+  assert(short.indexOf('补充证据') > short.indexOf('局限与边界条件'));
+  const all = await show({'导读详略':'完整'});
+  assert.equal(all.match(/SectionX/g).length,11);
+  assert.equal(all.match(/TermX/g).length,9);
+  assert.equal(all.match(/QuestionX/g).length,6);
+  assert(!(await show({'重点图表公式':'关闭'})).includes('EvidenceX'));
+
+  const classified = { ...dense, result: {...dense.result,
+    mechanism:'分为甲类、乙类、丙类。仍需验证误差。',
+    features:['三条路线包括甲类、乙类、丙类。','甲类、乙类、丙类不能直接比较。'],
+    structure:{kind:'table',headers:['类别','说明'],rows:[['甲类','A'],['乙类','B'],['丙类','C']]}
+  }};
+  const survey = await renderNoteHTML({topItem,pdf,review:true,record:classified,settings:{},Zotero});
+  assert(!survey.includes('分为甲类') && !survey.includes('三条路线包括'));
+  assert(survey.includes('仍需验证误差') && survey.includes('不能直接比较'));
   const order = ['核心方法与直观理解', '重点图表与公式', '局限与边界条件',
     '相比已有工作的改进', '方法四象限对比', '推荐阅读路线', '关键术语与前置知识',
     '带着问题读原文', 'PaperGuide ·'];

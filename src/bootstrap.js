@@ -3180,7 +3180,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     if (bannerText) {
       bannerText.textContent =
         '检测到旧版提示词（v' + curVer + '）。v' + targetVer +
-        ' 按论文和综述分别组织导读。仅更新匹配旧默认值的分区，保留自定义提示词、服务、模型、密钥与开关。';
+        ' 精选阅读路线、分层展示证据并减少综述重复。仅更新匹配旧默认值的分区，保留自定义提示词、服务、模型、密钥与开关。';
     }
     const migrateBtn = $('migratePrompts');
     if (migrateBtn) {
