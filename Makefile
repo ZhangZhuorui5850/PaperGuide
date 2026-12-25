@@ -17,6 +17,7 @@ test:
 	node tests/render-test.cjs
 	node tests/tasks-test.cjs
 	node tests/workflow-test.cjs
+	python3 -m unittest tests/update-manifest-test.py
 
 build: test
 	python3 scripts/build.py

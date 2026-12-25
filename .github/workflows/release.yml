@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing git tag to attach build artifacts to (e.g. v0.3.2); leave empty to use v<manifest version>'
+        description: 'Existing git tag to publish (e.g. v0.3.6); leave empty to use v<manifest version>'
         required: false
         default: ''
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -18,20 +18,32 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.assets.outputs.version }}
+      tag: ${{ steps.assets.outputs.tag }}
+      sha256: ${{ steps.assets.outputs.sha256 }}
+      update_url: ${{ steps.assets.outputs.update_url }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Run offline tests and build verified XPI
         run: make build
-      - name: Prepare release assets
+      - name: Validate tag and prepare release assets
         id: assets
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
+          set -euo pipefail
           VERSION=$(python3 -c "import json; print(json.load(open('src/manifest.json', encoding='utf-8'))['version'])")
-          TAG="${{ github.event.inputs.tag }}"
+          TAG="${INPUT_TAG}"
           if [ -z "$TAG" ]; then
-            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-              TAG="${{ github.ref_name }}"
+            if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+              TAG="${REF_NAME}"
             else
               TAG="v${VERSION}"
             fi
@@ -39,23 +51,134 @@ jobs:
           SRC_XPI="dist/PaperGuide-${VERSION}-dev.xpi"
           REL_XPI="dist/PaperGuide-${VERSION}.xpi"
           cp "$SRC_XPI" "$REL_XPI"
+          META_JSON=$(python3 scripts/update_manifest.py check-xpi --xpi "$REL_XPI" --tag "$TAG")
+          UPDATE_URL=$(python3 -c "import json, sys; print(json.loads(sys.argv[1])['update_url'])" "$META_JSON")
+          SHA=$(python3 -c "import json, sys; print(json.loads(sys.argv[1])['sha256'])" "$META_JSON")
           (cd dist && sha256sum "PaperGuide-${VERSION}.xpi" > SHA256SUMS.txt)
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "xpi=${REL_XPI}" >> "$GITHUB_OUTPUT"
+          FILE_SHA=$(awk '{print $1}' dist/SHA256SUMS.txt)
+          if [ "$SHA" != "$FILE_SHA" ]; then
+            echo "SHA-256 mismatch between script and sha256sum" >&2
+            exit 1
+          fi
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "xpi=${REL_XPI}"
+            echo "sha256=${SHA}"
+            echo "update_url=${UPDATE_URL}"
+          } >> "$GITHUB_OUTPUT"
           cat dist/SHA256SUMS.txt
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.assets.outputs.tag }}
+          VERSION: ${{ steps.assets.outputs.version }}
+          XPI: ${{ steps.assets.outputs.xpi }}
+          SHA: ${{ steps.assets.outputs.sha256 }}
+          REPO: ${{ github.repository }}
         run: |
-          TAG="${{ steps.assets.outputs.tag }}"
-          VERSION="${{ steps.assets.outputs.version }}"
-          XPI="${{ steps.assets.outputs.xpi }}"
-          SHA=$(awk '{print $1}' dist/SHA256SUMS.txt)
+          set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$XPI" dist/SHA256SUMS.txt --clobber
           else
             gh release create "$TAG" "$XPI" dist/SHA256SUMS.txt \
               --title "PaperGuide ${VERSION}" \
-              --notes "$(printf '## 安装方式\n1. 下载下方附件中的 `PaperGuide-%s.xpi`。\n2. 打开 **Zotero 10** → `工具` → `插件` → 右上角齿轮 → `从文件安装插件`，选择刚下载的 `.xpi` 文件。\n3. 在 `工具 → PaperGuide → 阅读设置` 中选择 API 服务并设置密钥即可使用。\n\n## SHA-256\n`%s`\n\n完整变更见 [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md)。\n' "$VERSION" "$SHA" "${{ github.repository }}" "$TAG")"
+              --notes "$(printf '## 安装与升级\n1. 已安装 `0.3.6` 及以上版本的用户可在 **Zotero 10** → `工具` → `插件` → 右上角齿轮 → `检查更新` 自动升级。\n2. 首次安装或从 `0.3.5` 及更早版本升级：下载下方附件中的 `PaperGuide-%s.xpi`，打开 **Zotero 10** → `工具` → `插件` → 右上角齿轮 → `从文件安装插件` 选择该 `.xpi` 即可就地升级（保留现有设置与缓存）。\n3. 在 `工具 → PaperGuide → 阅读设置` 中选择 API 服务并设置密钥即可使用。\n\n## SHA-256\n`%s`\n\n完整变更见 [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md)。\n' "$VERSION" "$SHA" "$REPO" "$TAG")"
           fi
+      - name: Verify published Release XPI and release page
+        env:
+          TAG: ${{ steps.assets.outputs.tag }}
+          VERSION: ${{ steps.assets.outputs.version }}
+          EXPECTED_SHA: ${{ steps.assets.outputs.sha256 }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG}/PaperGuide-${VERSION}.xpi"
+          INFO_URL="https://github.com/${REPO}/releases/tag/${TAG}"
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "$DOWNLOAD_URL" -o dist/verified-release.xpi
+          ACTUAL_SHA=$(sha256sum dist/verified-release.xpi | awk '{print $1}')
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "Published XPI SHA-256 mismatch: expected=${EXPECTED_SHA} actual=${ACTUAL_SHA}" >&2
+            exit 1
+          fi
+          curl -fsSLI --retry 5 --retry-delay 3 --retry-all-errors "$INFO_URL" >/dev/null
+          echo "Verified published XPI (${ACTUAL_SHA}) and release page (${INFO_URL})"
+      - name: Generate and verify updates.json for GitHub Pages
+        env:
+          TAG: ${{ steps.assets.outputs.tag }}
+          REPO: ${{ github.repository }}
+          UPDATE_URL: ${{ steps.assets.outputs.update_url }}
+        run: |
+          set -euo pipefail
+          EXISTING_ARGS=()
+          HTTP_CODE=$(curl -sS -L --retry 3 --retry-delay 2 -o dist/existing-updates.json -w '%{http_code}' "$UPDATE_URL" || true)
+          if [ "$HTTP_CODE" = "200" ]; then
+            echo "Loaded existing live updates.json from ${UPDATE_URL}"
+            EXISTING_ARGS=(--existing dist/existing-updates.json)
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "No live updates.json yet (HTTP 404); initializing new manifest"
+          else
+            echo "Unexpected HTTP status ${HTTP_CODE} fetching existing ${UPDATE_URL}; aborting to preserve existing Pages manifest" >&2
+            exit 1
+          fi
+          python3 scripts/update_manifest.py generate \
+            --xpi dist/verified-release.xpi \
+            --repo "$REPO" \
+            --tag "$TAG" \
+            ${EXISTING_ARGS[@]+"${EXISTING_ARGS[@]}"} \
+            --site-dir pages-site
+          python3 scripts/update_manifest.py verify \
+            --manifest pages-site/updates.json \
+            --xpi dist/verified-release.xpi \
+            --repo "$REPO" \
+            --tag "$TAG"
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: pages-site
+          include-hidden-files: true
+
+  deploy-pages:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy updates.json to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Verify live GitHub Pages updates.json
+        env:
+          UPDATE_URL: ${{ needs.release.outputs.update_url }}
+          VERSION: ${{ needs.release.outputs.version }}
+          EXPECTED_HASH: sha256:${{ needs.release.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if BODY=$(curl -fsSL -H 'Cache-Control: no-cache' "${UPDATE_URL}?cb=$(date +%s)"); then
+              if python3 - "$BODY" "$VERSION" "$EXPECTED_HASH" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+version, expected_hash = sys.argv[2], sys.argv[3]
+updates = doc["addons"]["paperguide@local.zotero"]["updates"]
+matches = [u for u in updates if u.get("version") == version and u.get("update_hash") == expected_hash]
+sys.exit(0 if len(matches) == 1 else 1)
+PY
+              then
+                echo "Verified live ${UPDATE_URL} contains ${VERSION} (${EXPECTED_HASH})"
+                exit 0
+              fi
+            fi
+            echo "Waiting for GitHub Pages propagation (attempt ${attempt}/6)..."
+            sleep 10
+          done
+          echo "Live ${UPDATE_URL} did not reflect ${VERSION} (${EXPECTED_HASH}) in time" >&2
+          exit 1

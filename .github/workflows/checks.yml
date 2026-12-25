@@ -15,8 +15,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Run offline tests and verify XPI contents
         run: make build
+      - name: Dry-run update manifest generation and verification
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json; print(json.load(open('src/manifest.json', encoding='utf-8'))['version'])")
+          XPI="dist/PaperGuide-${VERSION}-dev.xpi"
+          TAG="v${VERSION}"
+          python3 scripts/update_manifest.py check-xpi --xpi "$XPI" --tag "$TAG"
+          TMPDIR=$(mktemp -d)
+          trap 'rm -rf "$TMPDIR"' EXIT
+          python3 scripts/update_manifest.py generate \
+            --xpi "$XPI" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG" \
+            --site-dir "$TMPDIR/pages"
+          python3 scripts/update_manifest.py verify \
+            --manifest "$TMPDIR/pages/updates.json" \
+            --xpi "$XPI" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG"
