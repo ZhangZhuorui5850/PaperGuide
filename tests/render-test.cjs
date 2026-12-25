@@ -218,28 +218,19 @@ async function testFullV2PaperNote() {
 
   const html = await renderNoteHTML({ topItem, pdf, review: false, record, settings, Zotero });
 
-  // Order invariants: 论文定位 BEFORE 技术状态信息 (PaperGuide ·)
-  const idxFocus = html.indexOf('论文定位');
-  const idxMech = html.indexOf('直观机制');
-  const idxStruct = html.indexOf('方法四象限对比');
-  const idxFeatures = html.indexOf('本文值得关注的地方');
-  const idxTerms = html.indexOf('关键术语与前置知识');
-  const idxRoute = html.indexOf('推荐阅读路线');
-  const idxVisuals = html.indexOf('重点图表与公式');
-  const idxLimits = html.indexOf('局限与边界条件');
-  const idxQuestions = html.indexOf('带着问题读原文');
-  const idxFooter = html.indexOf('PaperGuide ·');
-
-  assert(idxFocus > 0, '论文定位 must be present');
-  assert(idxMech > idxFocus, '直观机制 must follow 论文定位');
-  assert(idxStruct > idxMech, 'structure must follow 直观机制');
-  assert(idxFeatures > idxStruct, 'features must follow structure');
-  assert(idxTerms > idxFeatures, 'terms must follow features');
-  assert(idxRoute > idxTerms, 'route must follow terms');
-  assert(idxVisuals > idxRoute, 'visuals must follow route');
-  assert(idxLimits > idxVisuals, '局限与边界条件 must appear AFTER 重点图表与公式');
-  assert(idxQuestions > idxLimits, 'questions must follow limits');
-  assert(idxFooter > idxQuestions, 'technical footer must appear at the END of AI guide');
+  const order = ['核心方法与直观理解', '重点图表与公式', '局限与边界条件',
+    '相比已有工作的改进', '方法四象限对比', '推荐阅读路线', '关键术语与前置知识',
+    '带着问题读原文', 'PaperGuide ·'];
+  let previous = 0;
+  for (const label of order) {
+    assert(html.indexOf(label) > previous, 'Missing or misplaced: ' + label);
+    previous = html.indexOf(label);
+  }
+  assert(!html.includes('论文定位'));
+  assert(html.includes('统一处理正问题与参数反演问题'));
+  const fallback = await renderNoteHTML({ topItem, pdf, review: false,
+    record: {...record, result: {...record.result, mechanism: ''}}, settings, Zotero });
+  assert(fallback.includes('论文定位') && fallback.includes('统一处理正问题与参数反演问题'));
 
   // PaperType badge
   assert(html.includes('数值计算'), 'numerical paperType badge should render');
@@ -504,7 +495,8 @@ async function testReviewNoteAndEmptySections() {
     }
   };
   const html = await renderNoteHTML({ topItem, pdf, review: true, record, settings: {}, Zotero });
-  assert(html.includes('综述定位'), 'review focus heading');
+  assert(html.includes('研究范围与领域脉络'));
+  assert(html.indexOf('代表性文献线索') < html.indexOf('推荐阅读路线'));
   assert(html.includes('领域框架与分类思路'), 'review features heading');
   assert(html.includes('📚 代表性文献线索'), 'review papers section');
   assert(html.includes('zotero://open-pdf/library/items/PDFKEY01?page=8'), 'verified paper ref link');

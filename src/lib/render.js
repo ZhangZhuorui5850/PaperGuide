@@ -646,7 +646,8 @@
     return paras.map(p => wrapParagraphSafe(formatInline(p))).join('');
   }
 
-  function renderLimits(limits) {
+  function renderLimits(limits, review) {
+    const heading = review ? "争议与研究空白" : "局限与边界条件";
     let lines = [];
     if (Array.isArray(limits)) {
       lines = limits.filter(str).map(s => s.trim());
@@ -657,9 +658,9 @@
     }
     if (!lines.length) return '';
     if (lines.length === 1) {
-      return '<h3>⚠️ 局限与边界条件</h3>' + wrapParagraphSafe(formatInline(lines[0]));
+      return '<h3>⚠️ ' + heading + '</h3>' + wrapParagraphSafe(formatInline(lines[0]));
     }
-    return '<h3>⚠️ 局限与边界条件</h3><ul>' +
+    return '<h3>⚠️ ' + heading + '</h3><ul>' +
       lines.map(l => '<li>' + wrapParagraphSafe(formatInline(l)) + '</li>').join('') +
       '</ul>';
   }
@@ -749,105 +750,86 @@
 
       if (!ai.translationOnly) {
         const itemsOf = k => (Array.isArray(ai[k]) ? ai[k] : []);
-        const sections = [];
+        const blocks = {};
 
-        // 1. Focus (positioning) FIRST, with optional paperType badge
-        if (str(ai.focus)) {
+        const fallback = !review && (!str(ai.mechanism) || !str(zh || abs));
+        if (str(ai.focus) && (review || fallback || ![ai.mechanism, zh, abs].includes(ai.focus.trim()))) {
           const typeLabel = resolvePaperTypeLabel(ai.paperType);
           const badge = typeLabel
             ? '<span style="display:inline-block;background-color:#e9e1f7;color:#513975;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:2px;">' + esc(typeLabel) + '</span> '
             : '';
-          sections.push(
-            '<blockquote><strong>' + (review ? '综述定位' : '论文定位') + '</strong>　' + badge + formatInline(ai.focus.trim()) + '</blockquote>'
-          );
+          blocks.focus = '<blockquote><strong>' + (review ? '研究范围与领域脉络' : fallback ? '论文定位' : '研究背景') + '</strong>　' + badge + formatInline(ai.focus.trim()) + '</blockquote>';
         }
 
-        // 2. Intuitive mechanism / core idea
         if (str(ai.mechanism)) {
-          sections.push(
-            '<h3>' + (review ? '💡 核心思路' : '💡 直观机制') + '</h3>' + renderParagraphs(ai.mechanism, true)
-          );
+          blocks.mechanism = '<h3>' + (review ? '💡 研究路线与组织思路' : '💡 核心方法与直观理解') + '</h3>' + renderParagraphs(ai.mechanism, true);
         }
 
-        // 3. Dynamic structure overview (table / flow / list)
-        const structureHtml = renderStructure(ai.structure);
-        if (structureHtml) sections.push(structureHtml);
+        blocks.structure = renderStructure(ai.structure);
 
-        // 4. Highlights / framework features
         const features = itemsOf('features').filter(str);
         if (features.length) {
-          sections.push(
-            '<h3>' + (review ? '🗂 领域框架与分类思路' : '✨ 本文值得关注的地方') + '</h3><ul>' +
+          blocks.features = '<h3>' + (review ? '🗂 领域框架与分类思路' : '✨ 相比已有工作的改进') + '</h3><ul>' +
             features.map(v => '<li>' + wrapParagraphSafe(formatInline(v.trim())) + '</li>').join('') +
-            '</ul>'
-          );
+            '</ul>';
         }
 
-        // 5. Key terms (purple alternating table)
         const terms = itemsOf('terms').filter(t => t && str(t.term) && str(t.meaning));
         if (on('关键术语') && terms.length) {
-          sections.push(
-            '<h3>🔑 关键术语与前置知识</h3><table style="width:100%;border-collapse:collapse;"><tbody>' +
+          blocks.terms = '<h3>🔑 关键术语与前置知识</h3><table style="width:100%;border-collapse:collapse;"><tbody>' +
             terms.map((v, i) =>
               '<tr><td style="background-color:' + (i % 2 ? '#f8f6fc' : '#efeaf8') +
               ';color:#382955;padding:6px 8px;word-break:normal;overflow-wrap:break-word;"><strong>' +
               formatInline(v.term.trim()) + '</strong><br />' + formatInline(v.meaning.trim()) + '</td></tr>'
             ).join('') +
-            '</tbody></table>'
-          );
+            '</tbody></table>';
         }
 
-        // 6. Recommended reading route (full-text only)
         const route = full ? itemsOf('route').filter(p => p && str(p.label) && str(p.why)) : [];
         if (full && on('推荐阅读路线') && route.length) {
-          sections.push(
-            '<h3>🗺️ 推荐阅读路线</h3><ol>' +
+          blocks.route = '<h3>🗺️ 推荐阅读路线</h3><ol>' +
             route.map(p =>
               '<li>' + wrapParagraphSafe(
                 renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong><br />' +
                 formatInline(p.why.trim())
               ) + '</li>'
             ).join('') +
-            '</ol>'
-          );
+            '</ol>';
         }
 
-        // 7. Key visuals & equations (full-text only)
         if (full && on('重点图表公式')) {
           const visualItems = itemsOf('visuals')
             .map(v => renderVisualItem(v, pdf, lib, total, { embedCrops }))
             .filter(Boolean);
           if (visualItems.length) {
-            sections.push('<h3>📐 重点图表与公式</h3><ol>' + visualItems.join('') + '</ol>');
+            blocks.visuals = '<h3>📐 重点图表与公式</h3><ol>' + visualItems.join('') + '</ol>';
           }
         }
 
-        // 8. Representative literature clues (review + full-text only)
         const papers = (review && full) ? itemsOf('papers').filter(p => p && str(p.label) && str(p.why)) : [];
         if (papers.length) {
-          sections.push(
-            '<h3>📚 代表性文献线索</h3><ol>' +
+          blocks.papers = '<h3>📚 代表性文献线索</h3><ol>' +
             papers.map(p =>
               '<li><p>' + renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong><br />' +
               formatInline(p.why.trim()) + '</p></li>'
             ).join('') +
-            '</ol>'
-          );
+            '</ol>';
         }
 
-        // 9. Limitations & boundary conditions (AFTER evidence)
-        const limitsHtml = renderLimits(ai.limits);
-        if (limitsHtml) sections.push(limitsHtml);
+        blocks.limits = renderLimits(ai.limits, review);
 
-        // 10. Guiding questions
         const questions = itemsOf('questions').filter(str);
         if (on('引导问题') && questions.length) {
-          sections.push(
-            '<h3>' + (review ? '🔎 比较与追读问题' : '🔎 带着问题读原文') + '</h3><ol>' +
+          blocks.questions = '<h3>' + (review ? '🔎 比较与追读问题' : '🔎 带着问题读原文') + '</h3><ol>' +
             questions.map(q => '<li>' + wrapParagraphSafe(formatInline(q.trim())) + '</li>').join('') +
-            '</ol>'
-          );
+            '</ol>';
         }
+
+        // Keep legacy focus text as context without repeating the abstract up front.
+        const order = review
+          ? ['focus', 'mechanism', 'structure', 'features', 'visuals', 'limits', 'papers']
+          : [fallback && 'focus', 'mechanism', 'visuals', 'limits', 'features', 'structure', !fallback && 'focus'];
+        const sections = order.concat(['route', 'terms', 'questions']).map(key => blocks[key]).filter(Boolean);
 
         // 11. Technical & status footer at the END of the AI guide
         const footerParts = ['PaperGuide'];
