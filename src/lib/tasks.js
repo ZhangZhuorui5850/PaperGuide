@@ -55,6 +55,7 @@
     RELAYOUT: 'relayout',
     PARTIAL_TRANSLATION: 'partial:translation',
     PARTIAL_VISUALS: 'partial:visuals',
+    FIGURES: 'partial:figures',
     PARTIAL_GUIDE: 'partial:guide',
   });
 
@@ -65,6 +66,7 @@
     relayout: '离线重排缓存导读',
     'partial:translation': '局部刷新：题名与摘要译文',
     'partial:visuals': '局部刷新：重点图表与公式',
+    'partial:figures': '逐图解读',
     'partial:guide': '局部刷新：导读与阅读路线',
   });
 
@@ -75,6 +77,7 @@
     relayout: '离线重排',
     'partial:translation': '仅重译题摘',
     'partial:visuals': '仅重析图表公式',
+    'partial:figures': '逐图解读',
     'partial:guide': '仅重做导读路线',
   });
 

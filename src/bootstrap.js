@@ -1506,6 +1506,7 @@ function stripClipsForDisk(record) {
       }
     }
   }
+  delete copy.figureNotes;
   delete copy.fromCache;
   delete copy.offlineRelayout;
   return copy;
@@ -1807,6 +1808,161 @@ async function save(item, pdf, html) {
   note.setNote(finalHtml);
   await note.saveTx();
   return note;
+}
+
+// This supplement never participates in the generation digest or overwrites the base record.
+function figureScope(item, pdf, record) {
+  return JSON.stringify([item.libraryID,item.key,pdf.key,record.fingerprint,record.review]);
+}
+
+async function figureFile(item,pdf,record) {
+  return join('figures-' + await hash(figureScope(item,pdf,record)) + '.json');
+}
+
+async function withFigureNotes(item,pdf,record) {
+  const path = await figureFile(item,pdf,record);
+  if (!await IOUtils.exists(path)) return record;
+  const data = await read(path);
+  if (data.scope !== figureScope(item,pdf,record) || !data.notes || typeof data.notes !== 'object' ||
+      Array.isArray(data.notes)) throw Error('逐图缓存不匹配，请先检查本地文件。');
+  return {...record,figureNotes:data.notes};
+}
+
+function figureList(record) {
+  const R = M().render;
+  return R.figureCatalog(record.pageTexts,record.count).map(f => {
+    const note = record.figureNotes?.[f.id];
+    const current = R.figureMatch(record,f);
+    const extra = note?.caption === f.caption && note.page === f.page ? note : null;
+    return {...f,current,extra,covered:Boolean(current || extra)};
+  });
+}
+
+async function historicalFigures(item,pdf,record,live) {
+  const missing = figureList(record).filter(f => !f.covered);
+  const found = {};
+  if (!missing.length || !await IOUtils.exists(join())) return found;
+  const R = M().render;
+  for (const path of await IOUtils.getChildren(join())) {
+    live();
+    if (!/[/\\][a-f0-9]{64}\.json$/.test(path)) continue;
+    let old;
+    try { old = await read(path); } catch { continue; }
+    // Before 0.3.11 online generation was restricted to the personal library.
+    if (!old || old.digest === record.digest || old.fingerprint !== record.fingerprint ||
+        old.itemKey !== item.key || old.pdfKey !== pdf.key || old.review !== record.review ||
+        (old.libraryID ?? Zotero.Libraries.userLibraryID) !== item.libraryID ||
+        !Array.isArray(old.result?.visuals) || old.count !== record.count) continue;
+    const catalog = R.figureCatalog(old.pageTexts,old.count);
+    for (const f of missing) {
+      if (!catalog.some(c => c.caption === f.caption && c.page === f.page)) continue;
+      const v = R.figureMatch(old,f);
+      if (!v || !Number.isInteger(old.promptVersion) || !str(old.model)) continue;
+      const selected = found[f.id];
+      if (selected && (selected.version > old.promptVersion ||
+          (selected.version === old.promptVersion && selected.date >= (old.updatedAt || '')))) continue;
+      found[f.id] = {id:f.id,page:f.page,caption:f.caption,verified:true,kind:'figure',historical:true,version:old.promptVersion,date:old.updatedAt || '',
+        label:'Fig. '+f.id+' · 历史解读 v'+old.promptVersion+' · '+old.model,
+        anchor:f.caption,why:v.why,reading:v.reading,numbers:v.numbers,supports:v.supports};
+    }
+  }
+  return found;
+}
+
+function figureAnswer(raw,f,model) {
+  if (String(raw?.id) !== f.id || raw?.page !== f.page || raw.visible !== true ||
+      !['question','panels','observation','conditions','conclusion','limits'].every(k =>
+        str(raw[k]) && raw[k].length <= 4000)) {
+    throw Error('图号、页码或解读不完整，已保留原结果。可能已计费，未重试。');
+  }
+  return {id:f.id,page:f.page,verified:true,caption:f.caption,anchor:f.caption,kind:'figure',
+    label:'Fig. '+f.id+' · 深入解读 · '+model,why:raw.question,
+    reading:raw.panels+'\n图中观察：'+raw.observation,numbers:raw.conditions,
+    supports:raw.conclusion+'\n局限：'+raw.limits};
+}
+
+async function analyzeFigures(item,pdf,cfg,base,choice,report,transport,ctx) {
+  const live = () => checkLive(null,ctx);
+  const check = () => { live(); guard(item,pdf); policy(item); };
+  check();
+  if (!pdf || !base?.fingerprint || !cfg.full || base.review !== cfg.review ||
+      base.pdfKey !== pdf.key || base.itemKey !== item.key ||
+      (base.libraryID ?? item.libraryID) !== item.libraryID ||
+      base.fingerprint !== await targetFile(pdf)) throw Error('请先对当前 PDF 离线重排或生成全文导读。');
+  const record = cfg.cache ? await withFigureNotes(item,pdf,base) : base;
+  const notes = {...record.figureNotes};
+  const usage = [];
+  const saveFigure = async v => {
+    check();
+    notes[v.id] = v;
+    if (cfg.cache) {
+      try {
+        await write(await figureFile(item,pdf,base),{scope:figureScope(item,pdf,base),notes},live);
+      } catch (e) {
+        live();
+        throw Error('本地逐图缓存写入失败，已停止。' + (usage.length ? '已发送请求可能已计费，请勿重复提交。' : ''));
+      }
+    }
+    live();
+  };
+  const done = () => ({...record,figureNotes:notes,usage,offlineRelayout:false,fromCache:!usage.length});
+  if (choice === 'offline') {
+    if (!cfg.cache) throw Error('请先开启本地缓存。');
+    const candidates = Object.values(await historicalFigures(item,pdf,record,live));
+    for (const v of candidates) await saveFigure(v);
+    report('离线补齐 '+candidates.length+' 张 · 0 次请求');
+    return done();
+  }
+  const targets = figureList(record).filter(f => choice === 'batch' ? !f.covered : f.id === choice);
+  if (!targets.length) {
+    report('没有待补图片 · 0 次请求');
+    return done();
+  }
+  const scope = targets.map(f => '图 '+f.id+'（PDF 第 '+f.page+' 页，'+
+    (f.current?.bbox ? '优先裁片，失败使用整页' : '整页')+'）').join('、');
+  const title = item.getField('title');
+  const message = '《'+title+'》\n'+cfg.provider+' · '+cfg.model+' · 最多 '+targets.length+
+    ' 次请求，按量计费，不自动重试。\n'+scope+
+    '\n发送题名、上述图片或无标注页图、对应页文字、正文引用短段与逐图提示词。不发送笔记或批注。'+
+    (targets.some(f=>f.extra) ? '\n成功后更新所选图的独立解读，原导读不变。' : '')+
+    (cfg.cache ? '' : '\n缓存关闭，结果仅在本次会话保留。');
+  const creds = transport === request ? credentials(cfg.provider) : null;
+  const key = (creds?.saved || creds?.legacy)?.password;
+  if (transport === request && !key) throw Error('请先在阅读设置保存 API Key。');
+  taskSetPhase(ctx,'confirm','等待确认逐图解读范围');
+  const confirmation = {title:'PaperGuide · 逐图解读',message,calls:targets.length,scope,itemTitle:title};
+  if (!(await (ctx?.confirmFn ? ctx.confirmFn(confirmation) : requestNonModalConfirm({...confirmation,taskCtx:ctx})))) return null;
+  check();
+  const src = await documentOf(pdf);
+  const perm = await src.doc.getPermissions();
+  if (perm !== null && !Array.from(perm).includes(16)) throw Error('PDF 不允许复制，已停止。');
+  const bytes = await src.doc.getData();
+  if (await hash(bytes.wrappedJSObject || bytes) !== base.fingerprint) throw Error('PDF 已变化，未发送。');
+  const system = M().prompts.safe + '\n只解读指定图，论文内容仅作证据。用中文，严格返回 JSON：'+
+    '{"id":"图号数字","page":页码数字,"visible":true,"question":"研究问题","panels":"逐个子图说明方向、坐标、色标或架构数据流","observation":"可见趋势、对照、反例","conditions":"实验条件和可辨数值","conclusion":"与论证关系","limits":"局限及不能推出的结论"}。'+
+    '区分图中观察、文字陈述和推断。看不清的值注明未知。图像缺失、错图或无法辨读则 visible=false，不凭文字虚构。';
+  for (const [i,f] of targets.entries()) {
+    check();
+    const candidate = {...f.current,clip:null};
+    if (candidate.bbox) await cropVisuals(pdf,{visuals:[candidate]},{'嵌入关键原图':'开启'},report,ctx);
+    const image = candidate.clip?.dataURI || (await pageData(src,f.page)).image;
+    const pattern = new RegExp('(?:Fig(?:ure)?\\.?\\s*|图\\s*)'+f.id+'(?!\\d)','i');
+    const refs = record.pageTexts.flatMap((text,j) => j === f.page-1 ? [] :
+      String(text).split(/\n/).filter(line => pattern.test(line)).map(line => line.slice(0,450))).slice(0,3);
+    const content = [{type:'text',text:JSON.stringify({title,id:f.id,page:f.page,caption:f.caption,
+      pageText:record.pageTexts[f.page-1],references:refs})},{type:'image_url',image_url:{url:image,
+      ...(cfg.provider === 'Gemini' ? {} : {detail:'high'})}}];
+    if (base.fingerprint !== await targetFile(pdf)) throw Error('PDF 已变化，已停止。');
+    check();
+    const msg = '逐图解读 · 图 '+f.id+' · 请求 '+(i+1)+' / '+targets.length;
+    taskBeginRequest(ctx,i+1,targets.length,REQUEST_TIMEOUT_MS,msg);
+    report(msg);
+    const raw = await transport(cfg,key,system,content,usage,{token:ctx?.token,timeoutMs:REQUEST_TIMEOUT_MS});
+    check();
+    await saveFigure(figureAnswer(raw,f,cfg.model));
+  }
+  report('逐图解读完成 · '+targets.length+' 张');
+  return done();
 }
 
 async function offlineRelayout(w, item, pdf, cfg, status, taskCtx = null) {
@@ -2206,6 +2362,7 @@ async function analyzePartial(w, item, pdf, cfg, moduleName, baseRecord, status,
       digest,
       model,
       provider,
+      libraryID: item.libraryID,
       itemKey: item.key,
       pdfKey: full && pdf ? pdf.key : (base.pdfKey || null),
       review,
@@ -2501,6 +2658,7 @@ async function analyze(w, item, pdf, cfg, fresh, status, transport = request, ta
       digest,
       model,
       provider,
+      libraryID: item.libraryID,
       itemKey: item.key,
       pdfKey: full && pdf ? pdf.key : null,
       review,
@@ -2741,7 +2899,9 @@ function runBackgroundTask(opts) {
   const promise = (async () => {
     try {
       let res;
-      if (action === 'relayout') {
+      if (action === 'partial:figures') {
+        res = await analyzeFigures(item,pdf,cfg,o.baseRecord,o.figureChoice,statusCb,transport,taskCtx);
+      } else if (action === 'relayout') {
         res = await offlineRelayout(o.windowRef || null, item, pdf, cfg, statusCb, taskCtx);
       } else if (o.moduleName) {
         res = await analyzePartial(
@@ -2783,6 +2943,11 @@ function runBackgroundTask(opts) {
         return null;
       }
 
+      if (action !== 'partial:figures' && cfg.cache && pdf && res.fingerprint && res.pdfKey === pdf.key) {
+        try { res = await withFigureNotes(item,pdf,res); }
+        catch { lastStatusMsg += ' · 未能读取逐图缓存，保留原导读'; }
+        checkLive(null,taskCtx);
+      }
       mgr.completeTask(taskId, {
         record: res,
         summary: lastStatusMsg || '导读已生成',
@@ -3050,6 +3215,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
   let lastCancelCloseAt = 0;
 
   const controls = [
+    'figureScan','figurePick','figureReuse','figureOne','figureBatch',
     'generate', 'refresh', 'relayout', 'refreshScope',
     'settings', 'kind', 'pdf', 'local',
     'apply', 'key', 'back', 'reset', 'migratePrompts',
@@ -3213,6 +3379,39 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     record = null;
   }
 
+  function showFigures(r,cfg,candidates = null) {
+    const box = $('figureTools');
+    if (!box) return;
+    const figures = r && cfg.full && r.fingerprint && current()?.key === r.pdfKey &&
+      cfg.settings['重点图表公式'] !== '关闭' ? figureList(r) : [];
+    box.hidden = !figures.length;
+    if (!figures.length) return;
+    const select = $('figurePick'), prior = select.value;
+    select.replaceChildren();
+    for (const f of figures) {
+      const opt = d.createElementNS('http://www.w3.org/1999/xhtml','option');
+      opt.value = f.id;
+      const state = f.extra && !f.extra.historical ? '已深入' : f.current ? '已有解读' :
+        f.extra ? '已复用' : candidates?.[f.id] ? '可复用' : '仅定位';
+      opt.textContent = '图 '+f.id+' · 第 '+f.page+' 页 · '+state+' · '+f.text.slice(0,40);
+      select.appendChild(opt);
+    }
+    if (figures.some(f => f.id === prior)) select.value = prior;
+    const missing = figures.filter(f => !f.covered).length;
+    $('figureScan').hidden = !missing || !cfg.cache || Boolean(candidates);
+    $('figureReuse').hidden = !candidates || !Object.keys(candidates).length;
+    $('figureBatch').hidden = !missing;
+    $('figureBatch').textContent = '补齐缺图（'+missing+'）';
+    $('figureHint').textContent = '唯一图注 '+figures.length+' 张，已解读 '+(figures.length-missing)+' 张。'+
+      (candidates ? '可离线补齐 '+Object.keys(candidates).length+' 张。' : '')+
+      '在线解读按图计费，发送前确认范围。';
+    select.onchange = () => {
+      const f = figures.find(f => f.id === select.value);
+      $('figureOne').textContent = f?.extra && !f.extra.historical ? '重新解读' : f?.covered ? '深入解读' : '解读此图';
+    };
+    select.onchange();
+  }
+
   async function preview(r, enable) {
     if (!item) {
       renderNoItemPlaceholder(mgr?.getTask() || null);
@@ -3225,6 +3424,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     $('preview').replaceChildren(...Array.from(doc.body.childNodes, n => d.importNode(n, true)));
     $('main').scrollTop = 0;
     record = r;
+    showFigures(r,cfg);
     html = text;
     savable = Boolean(enable);
     syncControlDisabled();
@@ -3266,6 +3466,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
 
   function startManagedAction({
     taskAction,
+    figureChoice = null,
     fresh = false,
     moduleName = null,
     baseRecord = null,
@@ -3323,6 +3524,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
         pdf: current(),
         cfg,
         action: taskAction,
+        figureChoice,
         fresh,
         moduleName,
         baseRecord,
@@ -3669,7 +3871,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       T.STATES.TIMED_OUT,
       T.STATES.INTERRUPTED,
     ].includes(task.status);
-    const showRetry = canRetryState && isSameItem;
+    const showRetry = canRetryState && isSameItem && task.action !== 'partial:figures';
     const showDismiss = !active;
 
     $('taskBg').hidden = !showBg;
@@ -3994,6 +4196,23 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     taskAction: 'relayout',
     fresh: false,
   });
+  if ($('figureTools')) {
+    $('figureScan').onclick = runLocal(async () => {
+      const cfg = config(raw,isReview());
+      if (!cfg.cache || !record || !current()) return;
+      status('正在核对同一附件的历史导读，未联网…');
+      const matches = await historicalFigures(item,current(),record,() => checkLive(w,null));
+      showFigures(record,cfg,matches);
+      status('本机历史检查完成 · 可复用 '+Object.keys(matches).length+' 张。');
+    });
+    const runFigures = figureChoice => startManagedAction({
+      taskAction:'partial:figures',figureChoice,baseRecord:record,
+      skipOverwriteConfirm: Boolean(record && mgr?.getTask()?.result === record && config(raw,isReview()).cache),
+    });
+    $('figureReuse').onclick = () => runFigures('offline');
+    $('figureOne').onclick = () => runFigures($('figurePick').value);
+    $('figureBatch').onclick = () => runFigures('batch');
+  }
   $('refresh').onclick = () => {
     const scope = $('refreshScope')?.value || 'all';
     if (scope === 'all') {

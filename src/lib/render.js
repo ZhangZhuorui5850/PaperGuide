@@ -790,6 +790,32 @@
     return route.filter(r => chosen.has(r));
   }
 
+  function figureCatalog(pages, total) {
+    if (!Array.isArray(pages) || !Number.isInteger(total) || total <= 0) return [];
+    const captions = new Map();
+    pages.slice(0,total).forEach((page,i) => {
+      if (!str(page)) return;
+      for (const line of page.split(/\r?\n/)) {
+        const caption = line.trim().replace(/\s+/g,' ');
+        const match = caption.match(/^(?:Fig(?:ure)?\.?\s+|图\s*)([1-9]\d*)\s*(?:\.\s+|[|:：。]\s*)(.{5,})$/i);
+        if (!match) continue;
+        const [,id,title] = match;
+        const text = title.split(/\.\s+|:\s+Top:/)[0];
+        captions.set(id, captions.has(id) ? null : {id,text,caption,page:i+1,verified:true});
+      }
+    });
+    return [...captions.values()].filter(Boolean);
+  }
+
+  function figureMatch(record, f) {
+    return record?.result?.visuals?.find(v => {
+      const number = text => String(text || '').trim().match(/^(?:fig(?:ure)?\.?|图)\s*(\d+)(?!\d|\.\d)/i)?.[1];
+      return v?.kind === 'figure' && v.verified === true && !v.ambiguous && !v.partial &&
+        !v.multiPage && v.page === f.page && number(v.label) === f.id && number(v.anchor) === f.id &&
+        str(v.reading);
+    });
+  }
+
   // Only standalone, unique captions. Never treat a caption as model evidence.
   function missingFigures(pages, visuals, pdf, lib, total) {
     if (!Array.isArray(pages) || !Number.isInteger(total) || total <= 0 || !pdf?.key) return '';
@@ -800,20 +826,9 @@
         if (id) known.add(id[1]);
       }
     }
-    const captions = new Map();
-    pages.forEach((page, i) => {
-      if (!str(page) || i >= total) return;
-      for (const line of page.split(/\r?\n/)) {
-        const match = line.trim().match(/^Fig(?:ure)?\.?\s+([1-9]\d*)\s*[.|:]\s+(.{5,})$/i);
-        if (!match) continue;
-        const [,id,title] = match;
-        const text = title.replace(/\s+/g, ' ').split(/\.\s+|:\s+Top:/)[0];
-        captions.set(id, captions.has(id) ? null : {id, text, page:i + 1, verified:true});
-      }
-    });
     const priority = f => /architectur|framework|schematic|架构/i.test(f.text) ? 2 :
       /experiment|prediction|solution|equation|comparison|实验/i.test(f.text) ? 1 : 0;
-    const links = [...captions.values()].filter(f => f && !known.has(f.id))
+    const links = figureCatalog(pages,total).filter(f => !known.has(f.id))
       .sort((a,b) => priority(b) - priority(a)).slice(0, 4)
       .map(f => 'Fig. ' + f.id + ' · ' + esc(f.text.length > 80 ? f.text.slice(0,80) + '…' : f.text) +
         '　' + renderTargetLinks(f,pdf,lib,total));
@@ -1037,7 +1052,16 @@
           const visualItems = itemsOf('visuals')
             .map(v => ({v, html: renderVisualItem(v, pdf, lib, total, { embedCrops, pageTexts: record.pageTexts })}))
             .filter(entry => entry.html);
-          const figures = missingFigures(record.pageTexts, visualItems, pdf, lib, total);
+          const supplements = figureCatalog(record.pageTexts,total).map(f => {
+            const v = record.figureNotes?.[f.id];
+            if (!v || v.caption !== f.caption || v.page !== f.page ||
+                (v.historical && figureMatch(record,f))) return null;
+            return {v,html:renderVisualItem(v,pdf,lib,total)};
+          }).filter(e => e?.html);
+          const figures = missingFigures(record.pageTexts, visualItems.concat(supplements), pdf, lib, total);
+          if (supplements.length) {
+            blocks.figures = '<h3>逐图解读</h3><ol>' + supplements.map(e => e.html).join('') + '</ol>';
+          }
           if (visualItems.length) {
             const main = keyEvidence(visualItems);
             const group = primary => visualItems.filter(e => main.has(e) === primary).map(e => e.html).join('');
@@ -1072,7 +1096,7 @@
         const order = review
           ? ['focus', 'mechanism', 'structure', 'features', 'visuals', 'limits', 'papers']
           : [fallback && 'focus', 'mechanism', 'visuals', 'limits', 'features', 'structure', !fallback && 'focus'];
-        const sections = order.concat(['route', 'extra', 'terms', 'questions']).map(key => blocks[key]).filter(Boolean);
+        const sections = order.concat(['figures', 'route', 'extra', 'terms', 'questions']).map(key => blocks[key]).filter(Boolean);
 
         // 11. Technical & status footer at the END of the AI guide
         const footerParts = ['PaperGuide'];
@@ -1250,6 +1274,8 @@
     PAPER_TYPE_LABELS,
     renderTargetLinks,
     renderStructure,
+    figureCatalog,
+    figureMatch,
     renderVisualItem,
     renderNoteHTML,
     prepareNoteForZotero

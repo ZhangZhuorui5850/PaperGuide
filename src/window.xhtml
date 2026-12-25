@@ -110,6 +110,9 @@ label{font-weight:600}
 #migrationBanner button:hover{background:#faecc9}
 #refreshScope{padding:6px 8px;font-size:13px}
 [hidden]{display:none!important}
+#figureTools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#edf5fa;padding:8px;border-radius:7px;margin:6px 0;color:#224b62}
+#figurePick{flex:1;min-width:145px;max-width:100%;padding:5px}
+#figureHint{width:100%;font-size:12px}
 </style>
 </head>
 <body>
@@ -176,6 +179,15 @@ label{font-weight:600}
       <small id="who"></small>
     </div>
     <div id="pdfList" role="group" aria-label="选择正文 PDF" hidden="hidden"></div>
+    <div id="figureTools" hidden="hidden">
+      <strong>逐图解读</strong>
+      <select id="figurePick" aria-label="选择图片"></select>
+      <button id="figureScan">检查历史</button>
+      <button id="figureReuse" title="仅从同一附件的历史缓存补缺，不联网">离线补齐</button>
+      <button id="figureOne">解读此图</button>
+      <button id="figureBatch">补齐缺图</button>
+      <small id="figureHint"></small>
+    </div>
     <div id="preview"></div>
   </section>
   <section id="rules" hidden="hidden">

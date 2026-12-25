@@ -3016,7 +3016,75 @@ async function runScenario19() {
   console.log('  PASS: Scenario 19');
 }
 
+async function runScenario20() {
+  const h = createHarness(), c = h.ctx;
+  const pages = ['Fig. 1. Network architecture.', 'Fig. 2. Predicted solution.', 'Fig. 3. Measurements.'];
+  const {item,pdf} = h.addPaper({key:'FIGPAPER',pdfKey:'FIGPDF01',pages});
+  const cfg = c.config(c.defaults,false);
+  assert.equal(c.PG_Render.figureCatalog(['Fig. 1.2 Nested caption','图 2：独立完整标题'],2).length,1);
+  const fingerprint = await c.targetFile(pdf);
+  const base = {count:3,itemKey:item.key,pdfKey:pdf.key,review:false,fingerprint,
+    digest:'original',pageTexts:pages,result:{visuals:[{kind:'table',label:'Table 1',why:'original table'}]}};
+  const v = {kind:'figure',page:1,verified:true,anchor:'Fig. 1',label:'Fig. 1',reading:'旧解读'};
+  const old = {...base,digest:'a'.repeat(64),promptVersion:4,model:'old',result:{visuals:[v]}};
+  const put = x => c.write('/mock/profile/PaperGuide/'+old.digest+'.json',x);
+  const scan = () => c.historicalFigures(item,pdf,base,()=>{});
+  for (const change of [{libraryID:2},{fingerprint:'other'},{itemKey:'other'},{pdfKey:'other'},
+    {pageTexts:['Fig. 1. Not this caption.']},{result:{visuals:[{...v,ambiguous:true}]}}]) {
+    await put({...old,...change});
+    assert.equal(Object.keys(await scan()).length,0);
+  }
+  await put(old);
+  assert.deepEqual(Object.keys(await scan()),['1']);
+  let calls=0;
+  const reply = async (cfg,key,system,content,usage) => {
+    calls++;
+    const {id,page} = JSON.parse(content[0].text);
+    assert.equal(content.length,2);
+    assert.match(content[1].image_url.url,/^data:image\/jpeg/);
+    usage.push(45);
+    return {id,page,visible:true,question:'问题',panels:'子图',observation:'观察',conditions:'条件',conclusion:'论证',limits:'边界'};
+  };
+  const run = (choice,transport=reply,confirmFn=async()=>true) =>
+    c.analyzeFigures(item,pdf,cfg,base,choice,()=>{},transport,{confirmFn});
+  const reused = await run('offline');
+  assert.equal(calls,0);
+  assert.equal(reused.figureNotes['1'].reading,'旧解读');
+  assert.equal(await run('batch',reply,async info=>{assert.equal(info.calls,2);return false;}),null);
+  assert.equal(calls,0);
+  await assert.rejects(run('batch',async (...args)=>{
+    const raw = await reply(...args);
+    return raw.id==='3'?{...raw,id:'2'}:raw;
+  }),/图号/);
+  assert.equal(calls,2);
+  const result = await run('batch');
+  assert.equal(calls,3);
+  assert.equal(result.offlineRelayout,false);
+  assert.throws(()=>c.figureAnswer({id:'3',page:3,visible:false},{id:'3',page:3},'model'),/图号/);
+  assert.deepEqual(Object.keys(result.figureNotes),['1','2','3']);
+  assert.equal((await run('batch')).fromCache,true);
+  assert.equal(calls,3);
+  assert.equal(base.figureNotes,undefined);
+  const html = await c.render(item,pdf,false,result,cfg.settings);
+  for (const s of ['历史解读 v4','旧解读','逐图解读','original table','边界']) assert(html.includes(s),s);
+  const mgr = c.getTaskManager();
+  const started = makeDeferred();
+  const wait = makeDeferred();
+  const opts = {item,pdf,cfg,baseRecord:base,figureChoice:'2',action:'partial:figures',
+    confirmFn:async()=>true,transport:async(...args)=>{started.resolve();await wait.promise;return {...await reply(...args),panels:'迟到结果'};}};
+  const task = c.runBackgroundTask(opts);
+  await started.promise;
+  assert.throws(()=>c.runBackgroundTask(opts));
+  mgr.cancelTask(task.taskId,'取消测试');
+  wait.resolve();
+  await task.promise;
+  assert(!(await run('batch')).figureNotes['2'].reading.includes('迟到'));
+  assert.equal(h.savedNotes.length,0);
+  console.log('  PASS: Scenario 20 · figure supplement isolation, coverage, recovery and cancellation');
+}
+
 (async () => {
+  await runScenario20();
   await runScenario1And2();
   await runScenario3();
   await runScenario4();
@@ -3035,7 +3103,7 @@ async function runScenario19() {
   await runScenario17();
   await runScenario18();
   await runScenario19();
-  console.log('workflow-test: ALL 19 scenarios passed!');
+  console.log('workflow-test: ALL 20 scenarios passed!');
 })().catch(err => {
   console.error('workflow-test FAILED:', err);
   process.exitCode = 1;
