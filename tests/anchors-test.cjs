@@ -434,3 +434,12 @@ test('13. Zotero-style script loading exposes globalThis.PG_Anchors', () => {
 });
 
 console.log(`anchors-test: ${passed} tests passed`);
+
+// PG-004: a heading and a mention on another page are different evidence.
+const headingPage = pages => verify({route:[{label:'Outlook',anchor:'Outlook',why:'核对'}]},pages).route[0].page;
+assert.equal(headingPage(['an outlook on results', 'Outlook \nNext steps']), 2);
+assert.equal(headingPage(['Outlook','Outlook']), null);
+assert.equal(headingPage(['an outlook','more outlook']), null);
+assert.equal(locateEquationRef('(3)', ['= + L L w w , (3) data data PDE PDE\nSee Eq. (3)']).page, 1);
+assert.equal(locateEquationRef('(3)', ['See Eq. (3) data data PDE PDE']).page, null);
+assert.equal(locateEquationRef('(3)', ['= + L L w w , (3) data data PDE PDE','x=y (3)']).page, null);

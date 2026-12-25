@@ -146,7 +146,14 @@
   function isEquationDefinitionLine(rawLine, normRef) {
     if (!rawLine || !normRef) return false;
     const normLine = norm(rawLine);
-    if (!normLine.endsWith(normRef)) return false;
+    if (!normLine.endsWith(normRef)) {
+      // Some PDF text layers put paired subscripts after the equation number.
+      const displaced = rawLine.normalize('NFKC').trim().match(
+        /^([=+−∑∇\sA-Za-z0-9_]+[,;]?)\s*(\(\d+\))\s+([a-zA-Z]{1,6})\s+\3\s+([a-zA-Z]{1,6})\s+\4$/
+      );
+      return !!displaced && norm(displaced[2]) === normRef &&
+        /^=/.test(displaced[1]) && /[+−∑∇]/.test(displaced[1]);
+    }
 
     const trimmedStart = rawLine.normalize('NFKC').trim();
     if (CAPTION_LINE_START_RE.test(trimmedStart)) return false;
@@ -219,7 +226,7 @@
     return true;
   }
 
-  function locateAnchor(rawAnchor, texts) {
+  function locateAnchor(rawAnchor, texts, route = false) {
     if (!str(rawAnchor)) {
       return {
         verified: false,
@@ -320,6 +327,12 @@
       });
     }
 
+    if (route && !isCaption && candidates.length > 1) {
+      const headings = candidates.filter(page => String(pageTexts[page - 1])
+        .split(/\r?\n/).some(line => norm(line) === anchor));
+      if (headings.length === 1) candidates.splice(0, candidates.length, headings[0]);
+    }
+
     if (candidates.length === 1) {
       return {
         verified: true,
@@ -350,12 +363,12 @@
     };
   }
 
-  function verifyItem(item, texts) {
+  function verifyItem(item, texts, route = false) {
     const src = item && typeof item === 'object' ? item : {};
     const rawAnchor = str(src.anchor) ? src.anchor.trim() : '';
     const hasTexts = Array.isArray(texts) && texts.length > 0;
     const loc = hasTexts
-      ? locateAnchor(rawAnchor, texts)
+      ? locateAnchor(rawAnchor, texts, route)
       : {
           verified: false,
           page: null,
@@ -388,7 +401,7 @@
       const items = Array.isArray(r[k]) ? r[k] : [];
       r[k] = items
         .filter((v) => str(v?.label) && str(v?.why))
-        .map((v) => verifyItem(v, pageTexts));
+        .map((v) => verifyItem(v, pageTexts, k === 'route'));
     }
     return r;
   }
