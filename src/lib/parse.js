@@ -700,8 +700,7 @@
     return [
       !r.title && '题名译文',
       meta && meta.abstract && !r.abstract && '摘要译文',
-      !r.focus && '定位',
-      !(Array.isArray(r.features) && r.features.length) && '关注点',
+      !r.focus && !r.mechanism && '定位',
       full && !(Array.isArray(r.route) && r.route.length) && '阅读路线',
       full && !(Array.isArray(r.visuals) && r.visuals.length) && '图表公式',
     ].filter(Boolean);

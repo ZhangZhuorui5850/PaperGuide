@@ -13,6 +13,7 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+DIST_VERSION = json.loads((ROOT / "src/manifest.json").read_text())["version"]
 sys.path.insert(0, str(ROOT / "scripts"))
 import update_manifest as um  # noqa: E402
 
@@ -260,7 +261,7 @@ async function runHarness() {{
       await logLine(`PHASE_2_OK version=${{addon.version}} active=${{addon.isActive}} menuLabel=${{pgMenu.getAttribute("label")}} settingsOk=${{settingsOk}}`);
       await logLine("PHASE_2_DONE");
     }} else if (phase === "3") {{
-      let addon = await waitForPaperGuide("0.3.6");
+      let addon = await waitForPaperGuide("{DIST_VERSION}");
       let expectedUrl = "https://zhangzhuorui5850.github.io/PaperGuide/updates.json";
       if (addon.updateURL !== expectedUrl) {{
         throw new Error(`Phase 3 unexpected updateURL: ${{addon.updateURL}}`);
@@ -502,7 +503,7 @@ def main() -> int:
         server.server_close()
 
     # Phase 3: Clean isolated profile with default checkUpdateSecurity=True using the real dist XPI
-    dist_xpi = ROOT / "dist" / "PaperGuide-0.3.6-dev.xpi"
+    dist_xpi = ROOT / "dist" / f"PaperGuide-{DIST_VERSION}-dev.xpi"
     if not dist_xpi.is_file():
         raise FileNotFoundError(f"Expected built dist XPI at {dist_xpi}; run make build first")
     p3_profile = trial_dir / "profile-dist"
