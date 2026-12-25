@@ -1,8 +1,8 @@
 # 隐私与数据边界说明
 
-适用版本：`PaperGuide 0.3.0`（个人私有版，Zotero 10）。本文件直白说明插件在本地保存什么、什么情况下会联网发送什么、以及如何迁移、清理与彻底卸载。相关使用与架构细节见 [使用说明](docs/USAGE.md)、[开发与验证](docs/DEVELOPMENT.md) 与 [PG-003](docs/PG-003-provider-and-distribution.md)。
+适用版本：`PaperGuide 0.3.6+`（Zotero 10）。本文件直白说明插件在本地保存什么、什么情况下会联网发送什么、以及如何迁移、清理与彻底卸载。相关使用与架构细节见 [使用说明](docs/USAGE.md)、[开发与验证](docs/DEVELOPMENT.md) 与 [PG-003](docs/PG-003-provider-and-distribution.md)。
 
-PaperGuide 是纯本机 Zotero 10 插件，**没有自建中转服务器，没有统计遥测，个人版不联网检查插件更新**（[src/manifest.json](src/manifest.json) 中 `update_url` 保持为 `.invalid` 占位符）。
+PaperGuide 是纯本机 Zotero 10 插件，**没有自建中转服务器，没有统计遥测**。从 `0.3.6` 起，[src/manifest.json](src/manifest.json) 接入了 Zotero 10 原生插件自动更新地址（托管于 GitHub Pages 的静态 `updates.json`），仅用于检查兼容新版本与从 GitHub Releases 下载经 SHA-256 校验的安装包（详见下文第三节，可在 Zotero 插件设置中随时关闭）。
 
 ---
 
@@ -54,7 +54,22 @@ PaperGuide **不会静默发起付费或联网请求**。无论是普通生成�
 
 ---
 
-## 三、`active-task.json` 与 `history.json` 的严格白名单策略
+## 三、Zotero 原生插件更新检查（0.3.6 起）
+
+为避免用户每次手动下载安装包，`0.3.6` 起启用 Zotero 10 内置的 `AddonManager` 原生更新检查机制：
+
+1. **访问的外部服务与端点**
+   - **更新清单（GitHub Pages）**：`https://zhangzhuorui5850.github.io/PaperGuide/updates.json`（仅在 Zotero 例行检查插件更新或用户手动点击「检查更新」时，由 Zotero 发起匿名 HTTPS `GET` 请求 `mozAnon: true`）。
+   - **安装包与发行说明（GitHub Releases）**：仅在检测到与当前 Zotero 10 兼容的新版本并执行升级时，才从 `https://github.com/ZhangZhuorui5850/PaperGuide/releases/download/...` 下载正式 `.xpi`，由 Zotero 强制校验清单中的 `sha256` 哈希（哈希不匹配或版本不兼容均会被拒绝）；发行说明链接指向 `https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/...`。
+2. **数据边界**
+   - 更新检查由 Zotero 引擎直接向静态托管地址发起，**绝不附带** PaperGuide API Key、文库条目、论文 PDF、笔记、本地缓存或自定义遥测 ID。
+   - GitHub Pages / GitHub Releases 作为第三方静态托管基础设施，会按标准 HTTPS 协议接收常规网络请求信息（如 IP 与通用客户端请求头），受 GitHub 隐私政策约束。
+3. **如何关闭**
+   - 你可以在 Zotero「工具 → 插件」中关闭 PaperGuide 的自动更新，或在 Zotero 高级设置中调整 `extensions.update.enabled`。关闭后仍可随时从 GitHub Releases 手动下载 `.xpi` 安装或离线使用本地功能。
+
+---
+
+## 四、`active-task.json` 与 `history.json` 的严格白名单策略
 
 任务运行快照与本地历史均由 [src/lib/tasks.js](src/lib/tasks.js) 通过**严格白名单序列化**生成，并对简短文本字段（如错误提示）执行自动敏感凭据脱敏（屏蔽 `sk-...`、`AIza...`、`Bearer ...`、`api_key=`、`password=` 等模式）：
 
@@ -69,7 +84,7 @@ PaperGuide **不会静默发起付费或联网请求**。无论是普通生成�
 
 ---
 
-## 四、换机、备份与彻底卸载清理指南
+## 五、换机、备份与彻底卸载清理指南
 
 ### 换机与备份
 

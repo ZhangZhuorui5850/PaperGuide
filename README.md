@@ -2,7 +2,7 @@
 
 选中一篇论文，在 Zotero 里生成能跳回原文、可以继续手写的双语子笔记。AI 负责帮助读者理解研究问题、方法和证据，读者自己完成判断与总结。
 
-**当前版本 `0.3.5`** · 支持[多份正文 PDF 选择](docs/PG-006-pdf-picker.md)，新增[折纸 P 图标](docs/PG-007-icon.md)，修复 macOS 条目右键菜单中图标不显示的问题。
+**当前已发布版本 `0.3.5`**（主线 `0.3.6` 已完成 [PG-003 Zotero 原生自动更新](docs/PG-003-provider-and-distribution.md) 开发与隔离真机升级验证，待启用 GitHub Pages 并发布 `v0.3.6`）· 支持[多份正文 PDF 选择](docs/PG-006-pdf-picker.md)，新增[折纸 P 图标](docs/PG-007-icon.md)，修复 macOS 条目右键菜单中图标不显示的问题。
 
 **0.3.2 历史验收（已完成阶段 1–4、[PG-001 任务中心与队列/通知/历史](docs/PG-001-task-center.md)、[PG-002 标准数学公式渲染](docs/PG-002-math-rendering.md)、[PG-004 导读深度、公式排版美化与导出优化](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005 非模态发送确认与防冻结修复](docs/PG-005-nonmodal-confirm-freeze.md)，通过全部 8 套离线回归、19 场景工作流测试与 Zotero 10 隔离库及干净安装验证，并已安装启用至本机日常 Zotero 10）**。支持组合/跨页公式定位、预览与笔记一致的离线 KaTeX 标准数学公式渲染与多字母正体/科学计数法美化、v3 核心公式块级精讲与去复读提示词、自适应论文结构排版、显式离线重排、分模块刷新、可选无标注原图裁片、非模态发送确认、关窗后台续跑、可中止请求、异常退出恢复、多论文串行队列、原生后台通知与脱敏本地历史。详见 [路线图](ROADMAP.md)、[隐私说明](PRIVACY.md) 与 [变更记录](CHANGELOG.md)。
 
@@ -36,7 +36,7 @@ make build
 
 用 `make clean` 只清理开发包，保留正式版本和私人备份。构建生成 dist/PaperGuide-版本号-dev.xpi，不安装、不请求模型、不写日常库。源码以 src/ 为准。v0.1.0 和 v0.1.1 是迁移时补录的发布源码快照，开发工具与文档在 main 上。
 
-**仅本机保留** archive/ 里的私人历史备份包和旧模板设置，以及 dist/ 安装包和 .local/ 测试数据。这些内容已通过 `.gitignore` 排除，不随 Git 仓库分发。目前未启用插件自动更新（示例模板见 [updates.json.example](docs/updates.json.example)）。
+**仅本机保留** archive/ 里的私人历史备份包和旧模板设置，以及 dist/ 安装包和 .local/ 测试数据。这些内容已通过 `.gitignore` 排除，不随 Git 仓库分发。`0.3.6` 起接入 Zotero 10 原生自动更新（清单托管于 GitHub Pages，示例见 [updates.json.example](docs/updates.json.example)，边界见 [隐私说明](PRIVACY.md)）。
 
 ## 开源许可与致谢
 
@@ -46,6 +46,6 @@ make build
 
 [GitHub 仓库](https://github.com/ZhangZhuorui5850/PaperGuide) · [发布下载（Releases）](https://github.com/ZhangZhuorui5850/PaperGuide/releases) · [持续集成](https://github.com/ZhangZhuorui5850/PaperGuide/actions) · [问题跟踪](https://github.com/ZhangZhuorui5850/PaperGuide/issues)
 
-以 main 为基线，按路线图拆分小任务。建议在独立分支提交，通过拉取请求合并。推送 main 或向 main 提交拉取请求时，GitHub Actions 执行离线测试和 XPI 内容校验；推送 `v*` 版本标签（或在 Actions 手动触发 `PaperGuide release`）时自动测试、打包 `.xpi` 与 `SHA256SUMS.txt` 并发布至 GitHub Releases。流程不需要模型密钥，不会自动安装插件。真实 Zotero 界面与模型质量仍需单独验证。
+以 main 为基线，按路线图拆分小任务。建议在独立分支提交，通过拉取请求合并。推送 main 或向 main 提交拉取请求时，GitHub Actions 执行离线测试、XPI 内容校验与 `updates.json` 演练验证；推送 `v*` 版本标签（或在 Actions 手动触发 `PaperGuide release`）时自动核对标签与包版本、测试、打包 `.xpi` 与 `SHA256SUMS.txt` 发布至 GitHub Releases，回下载校验 SHA-256 后自动生成并部署 `updates.json` 至 GitHub Pages。流程不需要模型密钥，不会自动安装插件。真实 Zotero 界面与模型质量仍需单独验证。
 
 新版本同步更新 manifest、CHANGELOG 和测试记录。只在验证发布源码后打版本标签。提交问题时请勿附上私人论文、完整配置、密钥或未经脱敏的缓存。

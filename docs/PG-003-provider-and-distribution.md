@@ -1,6 +1,6 @@
 # PG-003 · 多模型接入评估与公开分发准入准备
 
-**已公开分发 · 原生自动更新待开发 · 多模型评估未完成** · 2026-12-20 登记 · 基线版本 0.3.0 · [返回路线图](../ROADMAP.md)
+**已公开分发 · 0.3.6 原生自动更新已完成本地开发与隔离升级验证（待启用 Pages、发布 v0.3.6 与日常安装） · 多模型评估未完成** · 2026-12-20 登记 · 基线版本 0.3.0 / 当前开发 0.3.6 · [返回路线图](../ROADMAP.md)
 
 本记录对应路线图阶段 5（P3）两项远期评估：一是对多模型与不同接入架构做客观对比并建立可复现的真实 API 复核检查表；二是在决定是否公开分发前，完成源码来源与许可、更新机制、版本兼容、隐私边界与干净安装验收的准入梳理。当前项目定位仍为个人自用版，所有架构变更与公开发布均须在有明确需求与独立验证证据后再推进。
 
@@ -70,11 +70,13 @@
 
 ### 2. 更新机制设计
 
-- **当前个人版安全策略**：[src/manifest.json](../src/manifest.json) 中 `applications.zotero.update_url` 刻意保留为保留域名占位符 `https://paperguide.invalid/updates.json`（RFC 2606 `.invalid`），确保个人私有版不会向任何外部地址发起自动更新轮询或回传版本信息。
-- **公开分发更新方案**：
-  - 采用 **GitHub Releases 托管正式版 `.xpi` + HTTPS 托管 `updates.json`** 的标准 Zotero/Gecko 自托管更新机制，示例模板见 [updates.json.example](updates.json.example)。
-  - 每次发版必须填写精确的 `update_hash`（`sha256:<64位十六进制摘要>`），由 Zotero 在下载安装前强制校验完整性；同步附带 `update_info_url` 指向对应版本发布说明。
-  - **插件 ID（已随公开版固定）**：已发布版本使用 `paperguide@local.zotero`，后续 XPI 和更新清单须沿用此 ID，以便就地升级。
+- **历史个人版占位策略（0.3.5 及之前）**：此前 [src/manifest.json](../src/manifest.json) 中 `applications.zotero.update_url` 使用保留域名占位符 `https://paperguide.invalid/updates.json`（RFC 2606 `.invalid`），不发起外部更新检查。
+- **0.3.6 起启用的原生自动更新方案**：
+  - 采用 **GitHub Releases 托管正式版 `.xpi` + GitHub Pages（HTTPS）托管 `updates.json`** 的 Zotero 10 原生自托管更新机制，正式更新地址固定为 `https://zhangzhuorui5850.github.io/PaperGuide/updates.json`，示例格式见 [updates.json.example](updates.json.example)。
+  - 清单生成与严格校验由 [scripts/update_manifest.py](../scripts/update_manifest.py) 实现（覆盖 `tests/update-manifest-test.py` 8 项单测）：直接读取已校验 `.xpi` 内的 `manifest.json`、校验标签与版本严格一致（`tag == "v" + version`）、计算实际 `update_hash`（`sha256:<64位十六进制摘要>`）、填写 `update_link` / `update_info_url` / `applications.zotero` 兼容范围，并支持与现有线上 `updates.json` 合并以保留历史兼容版本。
+  - 发布工作流 [.github/workflows/release.yml](../.github/workflows/release.yml) 按以下失败安全顺序执行：跑完 `make build` → 核对标签与 XPI 版本 → 发布 `.xpi` 与 `SHA256SUMS.txt` 至 GitHub Releases → **从公开 Release 下载地址回下载 `.xpi` 并逐字节核对 SHA-256 及发行说明页面可访问** → 生成并校验 `pages-site/updates.json`（若线上已有清单则合并保留旧条目；遇异常状态码或损坏清单立即中止）→ 仅在上游全部成功后由独立 `deploy-pages` 任务原子部署至 GitHub Pages 并回查线上清单。任一前置步骤失败都不会触发部署，线上保留上次有效清单。
+  - 同步将 [.github/workflows/checks.yml](../.github/workflows/checks.yml) 与 [.github/workflows/release.yml](../.github/workflows/release.yml) 升级至固定 commit SHA 的 Node 24 Actions（`actions/checkout` v7.0.1、`actions/upload-pages-artifact` v5.0.1、`actions/deploy-pages` v5.0.1）。
+  - **插件 ID（已固定）**：保持 `paperguide@local.zotero` 不变，确保用户就地升级保留全部设置、密钥与缓存；`0.3.5` 及更早用户需手动安装一次 `0.3.6+` 即可在后续自动接收更新。
 
 ### 3. Zotero 10 版本兼容边界
 
@@ -95,7 +97,7 @@
 
 - [x] **来源与许可**：根目录已新增 [MIT License](../LICENSE)；[README.md](../README.md) 已补充 PaperNote 视觉风格致谢与独立实现边界；构建脚本按 9 文件白名单打包且不含私有目录或个人数据。
 - [ ] **仓库与元数据清洁**：若公开源码仓库，确认 Git 历史及全部文档无个人敏感路径、密钥、测试论文或未脱敏缓存；核对 `src/manifest.json` 的 `author`、插件 `id` 与正式 `update_url`。
-- [ ] **更新链路验证**：按 [updates.json.example](updates.json.example) 生成正式 `updates.json`，实测从旧版本通过 Zotero 插件管理器检查更新、校验 `sha256` 并就地升级到新版本，同时验证哈希不匹配时被 Zotero 拒绝安装。
+- [x] **更新链路本地真机验证（0.3.6）**：已通过 [scripts/test_update.py](../scripts/test_update.py) 在隔离 Zotero `10.0.11` 实测原生 `AddonManager.findUpdates` + `install()` 全流程（发现 `0.3.6.1`、就地升级、逐字节保留 `settings.json`/`history.json`/`index.json`、拒绝篡改哈希 `ERROR_INCORRECT_HASH (-2)`、跳过不兼容 `11.0–11.*`、混合清单选中 `0.3.6.2` 升级并冷重启激活，以及真实未改动 `dist/PaperGuide-0.3.6-dev.xpi` 在默认 `checkUpdateSecurity=true` 下正常激活）。线上 GitHub Pages 首版部署待授权启用 Pages 并发布 `v0.3.6` 后端到端复核。
 - [ ] **隐私边界一致性复核**：逐条核对 [PRIVACY.md](../PRIVACY.md) 与代码实现一致（仅本地留存项、发送前确认弹窗、`annotationMode: 0`、群组库与保密标签拦截、`active-task.json` / `history.json` 白名单脱敏与一键清除）。
 - [ ] **全新 Profile 干净安装测试**：在未装过 Better Notes 或旧版 PaperGuide 的全新 Zotero 10 配置目录安装正式 `.xpi`（非注入测试包），验证首次打开默认设置、仅本地建卡、输入 API Key、预览窗离线 KaTeX 渲染、新建子笔记与禁用/卸载清理。
 - [ ] **跨平台验证**：除 macOS Zotero 10 外，如面向公开用户，至少补充 Windows（及按需 Linux）下路径分隔符、预览窗口缩放、字体与中文字体断行、以及 `updates.json` 升级流程的干净安装核验。
@@ -127,13 +129,21 @@
 | 2026-12-20 | 评估中（阶段 5 · P3） | 登记 PG-003，基于 `0.3.0` 基线完成 4 类模型接入架构客观对比、8 项真实 API 质量复核检查表与公开分发准入清单；同步建立 [PRIVACY.md](../PRIVACY.md) 与 [updates.json.example](updates.json.example)。当前保持个人私有版定位，未发起付费 API 测试，未启用公开自动更新。 |
 | 2026-12-21 | 仓库已公开（MIT） | 用户已将 GitHub 仓库设为公开，选定并新增根目录 [MIT License](../LICENSE)，同步在 [README.md](../README.md) 补充致谢与独立实现说明。自动更新仍暂未启用，待正式发布首个公开 Release 时按需启用。 |
 | 2026-12-25 | 0.3.5 已发布 | `main` 与 `v0.3.5` 对应提交 `a4220f8`。[分支检查](https://github.com/ZhangZhuorui5850/PaperGuide/actions/runs/51773914373)和[标签发布](https://github.com/ZhangZhuorui5850/PaperGuide/actions/runs/51773916438)通过。回下载校验见 [PG-007](PG-007-icon.md)。 |
+| 2026-12-25 | 0.3.6 原生自动更新本地完成 | 实现 `src/manifest.json` `0.3.6` 与 GitHub Pages `update_url`、[scripts/update_manifest.py](../scripts/update_manifest.py)、[tests/update-manifest-test.py](../tests/update-manifest-test.py)、[scripts/test_update.py](../scripts/test_update.py) 及失败安全发布/Pages 部署工作流，更新 [PRIVACY.md](../PRIVACY.md)。通过全套离线回归（`make build`，SHA-256 `d4b7032790254b1ade19b342c5744cefd5c80a2a1bc74b8b270b5e6e5af98b43`）与隔离 Zotero `10.0.11` 3 阶段真机升级验证。未推送/打标签，日常 Zotero 因锁屏待解锁安装。 |
 
-## 2026-12-25 · 下一步交接
+## 2026-12-25 · 0.3.6 自动更新开发与交接
 
-当前推送 main 只运行检查，推送 v 开头的标签触发 [Release 工作流](../.github/workflows/release.yml)。0.3.5 的更新地址仍为占位符。日常安装与公开包已验收，无待提交功能改动。Actions 提示 checkout v4 的 Node 20 运行环境已弃用，本次由 Node 24 执行成功。
+### 已完成（本地代码、测试与隔离真机升级验证）
 
-目标为 Zotero 10 原生自动更新，候选版本 0.3.6，尚未实施。建议通过 GitHub Pages 提供固定 HTTPS 地址，先确认仓库 Pages 配置与部署权限。旧用户须手动安装首个带有效地址的版本。
+- [x] 保持插件 ID（`paperguide@local.zotero`）与现有设置/缓存完全兼容，[src/manifest.json](../src/manifest.json) 升级为 `0.3.6` 并配置 `https://zhangzhuorui5850.github.io/PaperGuide/updates.json`；[PRIVACY.md](../PRIVACY.md) 补充第三节说明更新检查访问的 GitHub Pages / Releases 端点、零敏感数据边界与关闭方式。
+- [x] 新增 [scripts/update_manifest.py](../scripts/update_manifest.py)（含 `check-xpi` / `generate` / `verify`）与 [tests/update-manifest-test.py](../tests/update-manifest-test.py)（8 项单测）；[.github/workflows/checks.yml](../.github/workflows/checks.yml) 增加 `updates.json` 演练校验；[.github/workflows/release.yml](../.github/workflows/release.yml) 核对标签与 XPI 版本一致、回下载已发布 Release XPI 逐字节校验 SHA-256 后再生成并部署 `pages-site/updates.json`（任何失败均保留上次有效清单），并全部升级至 Node 24 固定 SHA Actions。
+- [x] 在隔离 Zotero `10.0.11`（[scripts/test_update.py](../scripts/test_update.py)，无测试标签、无外部网络、无测试注入包）完成 3 阶段真机验证（日志见本地 `.local/update-trial-qip1kqm1/status.txt`）：
+  - Phase 1：`0.3.6` → 发现并就地升级 `0.3.6.1`（`releaseNotesURI` 准确、`settings.json`/`history.json`/`index.json` 逐字节保留）→ 拒绝错误 SHA-256（`ERROR_INCORRECT_HASH = -2`，维持 `0.3.6.1`）→ 跳过不兼容 Zotero `11.0–11.*`（`onNoUpdateAvailable`）→ 混合清单正确选择兼容 `0.3.6.2` 升级并保留全部用户文件。
+  - Phase 2：冷重启后 `0.3.6.2` 保持 `active=true`，工具菜单 `PaperGuide` 注册正常，原有设置完好。
+  - Phase 3：全新隔离库在默认 `extensions.checkUpdateSecurity = true` 下安装未修改 `dist/PaperGuide-0.3.6-dev.xpi`，实测 `version=0.3.6 active=true appDisabled=false updateURL=https://zhangzhuorui5850.github.io/PaperGuide/updates.json menuLabel=PaperGuide`。
+- [x] 已备份日常 Zotero 当前 `0.3.5` XPI（`31306b260423cab5a74eac09cb8258715436e12a21a6c882c77306aefc26af9d`）、`extensions.json` 与 `settings.json` 至 `.local/backup-0.3.5-pre-0.3.6/`；日常库无活动任务，当前未改动仍为 `0.3.5`。
 
-- [ ] 保持插件 ID 和设置兼容，更新隐私说明，说明检查更新时访问的外部服务。
-- [ ] Actions 核对标签和包版本，正式 XPI 发布并校验成功后再生成和部署 updates.json，包含兼容范围、下载链接、发行说明与实际 SHA-256。失败时保留上次有效清单。
-- [ ] 在隔离 Zotero 用测试版本验证发现更新、就地升级、设置保留、拒绝错误哈希与不兼容版本，不发布测试标签。记录验证结果，再按授权范围交付。
+### 待执行（需解锁屏幕 / 用户确认远端发布）
+
+- [ ] **日常 Zotero 安装 `0.3.6`**：本次因本机处于锁屏状态（`screen_locked`），无法经插件管理器安装并目视核验；解锁后可通过插件管理器安装 `dist/PaperGuide-0.3.6-dev.xpi`（或发布后的 `PaperGuide-0.3.6.xpi`）并核对版本、启用状态与菜单。
+- [ ] **启用 GitHub Pages 并发布 `v0.3.6`**：当前仓库 `has_pages: false`（`https://zhangzhuorui5850.github.io/PaperGuide/updates.json` 尚未上线），待用户确认后在 GitHub 仓库将 Pages 源设为 **GitHub Actions**（`build_type: workflow`），推送 `main` 并打标签 `v0.3.6`，核验 `PaperGuide release` 两个任务（`release` + `deploy-pages`）及线上 `updates.json` 可用性。

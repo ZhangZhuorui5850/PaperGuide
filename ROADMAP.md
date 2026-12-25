@@ -6,7 +6,7 @@
 
 [PG-004 模板复评](docs/PG-004-note-quality-and-math-polish.md) · 0.3.3 论文与综述模板评估完成，调整建议未排期。
 
-当前版本 `0.3.5`。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
+当前已发布版本 `0.3.5`（本地开发候选 `0.3.6`，已完成原生自动更新开发、离线测试与隔离 Zotero 10 真机升级验证，待解锁安装日常库及启用 GitHub Pages 后发布 `v0.3.6`）。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
 
 ## 任务管理、公式渲染与稳定性 · 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2（已完成）
 
@@ -67,6 +67,6 @@
 - [x] 完成多接入路径（官方直连 API / 订阅桥接 / 本机模型 / 自建服务器）的决策矩阵与真实 API 质量复核检查表（[PG-003](docs/PG-003-provider-and-distribution.md)）；实测跨模型对比待单独授权样本与预算后再执行。
 - [x] 完成公开分发基础准备：[MIT 开源协议](LICENSE)、[隐私说明](PRIVACY.md)、[更新清单模板](docs/updates.json.example)、Zotero 10 兼容边界盘点与全新空白 Profile 干净安装真实发布包验证（`0.3.0` 激活无报错）；仓库已公开。
 - [x] [v0.3.5](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.5) 已公开发布并回下载校验。
-- [ ] [PG-003 原生自动更新](docs/PG-003-provider-and-distribution.md) · 下一步，尚未启用。
+- [ ] [PG-003 原生自动更新（0.3.6）](docs/PG-003-provider-and-distribution.md) · 已完成 `update_url`、清单生成/校验脚本、GitHub Actions Release + Pages 失败安全工作流、隐私说明与隔离 Zotero `10.0.11` 全场景升级真机验证；待启用仓库 GitHub Pages、推送/发布 `v0.3.6` 并在解锁后安装至日常 Zotero。
 
 只在有证据说明新能力改善阅读工作流时推进。当前不引入聊天主界面、强制用户画像或必需的远端服务。

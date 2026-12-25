@@ -1,5 +1,24 @@
 # 版本记录
 
+## 0.3.6 · 2026-12-25（PG-003 Zotero 10 原生自动更新 · 已完成本地构建与隔离真机升级验证，待日常安装与公开发布）
+
+完成 [PG-003](docs/PG-003-provider-and-distribution.md) 中的 Zotero 10 原生自动更新机制（GitHub Actions + Releases + GitHub Pages），后续版本发布后将自动生成并校验 `updates.json`，用户安装 `0.3.6+` 后即可通过 Zotero 内置「检查更新」自动升级，无需手动下载 `.xpi`：
+
+### 用户可见变化
+- **启用 Zotero 10 原生自动更新地址**：[src/manifest.json](src/manifest.json) 保持插件 ID `paperguide@local.zotero` 与兼容范围 `10.0`–`10.*` 不变，将 `update_url` 由 `.invalid` 占位符切换为固定 HTTPS 地址 `https://zhangzhuorui5850.github.io/PaperGuide/updates.json`；从 `0.3.5` 及更早版本升级需手动安装一次 `0.3.6+`，之后即可自动检测更新。
+- **发布后自动生成并校验 `updates.json`**：新增 [scripts/update_manifest.py](scripts/update_manifest.py) 与失败安全发布工作流 [.github/workflows/release.yml](.github/workflows/release.yml)——发版时先跑全套测试并核对标签与 XPI 版本一致，上传 Release 资产后**回下载已发布 `.xpi` 逐字节比对 SHA-256**，校验通过后再合并历史兼容条目、生成并验证 `updates.json` 并原子部署至 GitHub Pages（任一步骤失败均保留上次有效清单）；同步升级 Actions 至 Node 24。
+- **隐私说明透明更新**：[PRIVACY.md](PRIVACY.md) 新增第三节，明确列出自动更新访问的 GitHub Pages 与 GitHub Releases 端点、绝不发送密钥/论文/笔记数据的边界，以及在 Zotero 中关闭自动更新的方法。
+
+### 兼容性与验证范围
+- **设置与缓存兼容**：完全兼容所有旧版 `settings.json`、`index.json`、`history.json`、缓存与本机密钥，不改变任何阅读或笔记生成逻辑。
+- **已验证（离线自动化 + 隔离 Zotero `10.0.11` 真机原生升级实测，无真实外部 API 请求）**：
+  - `make build` 全套离线回归通过：8 套 Node 24 测试（含 19 大工作流场景）+ 新增 Python 单测 `tests/update-manifest-test.py`（8 项）+ `scripts/build.py` 17 文件白名单逐字节校验与 `manifest.json` HTTPS `update_url` 校验。
+  - 隔离 Zotero `10.0.11` 3 阶段真机验证（`python3 scripts/test_update.py`）：实测原生 `AddonManager` 发现 `0.3.6.1`、验证发行说明链接、就地升级并逐字节保留 `settings.json`/`history.json`/`index.json`；拒绝错误 SHA-256（`ERROR_INCORRECT_HASH = -2`）；跳过不兼容 `11.0–11.*`；从混合清单正确选中 `0.3.6.2` 升级并冷重启激活且菜单正常；全新隔离库在默认 `extensions.checkUpdateSecurity = true` 下安装未修改 `dist/PaperGuide-0.3.6-dev.xpi` 正常激活。
+- **安装包摘要、日常库状态与待办**：
+  - `dist/PaperGuide-0.3.6-dev.xpi` SHA-256：`d4b7032790254b1ade19b342c5744cefd5c80a2a1bc74b8b270b5e6e5af98b43`。
+  - **日常 Zotero 状态**：本机锁屏（`screen_locked`）阻断插件管理器操作，日常库保持 `0.3.5` 未改动；已提前备份 `0.3.5` XPI、扩展索引与 `settings.json` 至 `.local/backup-0.3.5-pre-0.3.6/`。
+  - **远端发布状态**：尚未推送、打 `v0.3.6` 标签或启用仓库 GitHub Pages（`has_pages: false`），待用户确认后启用 Pages（GitHub Actions 模式）并推送发布。
+
 ## [0.3.5](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.5) · 2026-12-25
 
 [PG-007](docs/PG-007-icon.md) 覆盖 macOS 条目菜单对 PaperGuide 图标的隐藏样式，已在隔离库和日常 Zotero 验证。
