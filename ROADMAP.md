@@ -4,7 +4,7 @@
 
 [PG-006 正文 PDF 选择器](docs/PG-006-pdf-picker.md) · 0.3.3 隔离测试通过，日常 Zotero 已加载并启用，日常菜单待目视复核。
 
-[PG-004 导读优化](docs/PG-004-note-quality-and-math-polish.md) · 0.3.10 已在日常 Zotero 启用。精选综述去重、图注补定位、全表复核和信息精简已通过六份缓存回放及隔离验收。0.3.11 逐图解读与历史复用已立项。尚未公开发布。
+[PG-004 导读优化](docs/PG-004-note-quality-and-math-polish.md) · 0.3.11 已在日常 Zotero 启用。逐图历史复用、单图解读和批量补缺通过隔离验收，日常预览控件待目视复核。尚未公开发布。
 
 当前已发布版本 `0.3.6`。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
 
