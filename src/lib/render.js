@@ -2213,6 +2213,7 @@ html[data-pg-note="1"] .primary-editor a[href^="zotero://open-pdf/"] {
   padding: 0 7px;
   margin-right: 2px;
   text-decoration: none;
+  cursor: pointer;
   font-variant-numeric: tabular-nums;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
