@@ -515,7 +515,8 @@ C 用 PDF.js 页文，句末 .!? 后换行且下一行以英文大写或数字�
 - [x] **隔离 Zotero 10 模拟与自动更新验收**：`tests/trial.js` 全流程通过（`anchors [5,7,3,[5,6],5,10,15,null]`、`editor math=4 image=900x415`、KaTeX 预览/队列/取消/非模态确认/重启恢复全过）；`scripts/test_update.py` 三阶段通过，未修改 `dist/PaperGuide-0.3.17-dev.xpi` 在空白 Profile + `checkUpdateSecurity=true` 下激活（`version=0.3.17 active=true`）。
 - [x] **构建与日常 Zotero 安装**：`dist/PaperGuide-0.3.17-dev.xpi` SHA-256 `42e955aeb8c6c0912b7901a4f4c9ba507cdc31812b284d73f6fe5202be2f782d`。旧版 `0.3.16` 及配置备份于 `.local/backup-0.3.16-pre-0.3.17/`。正常退出并清理启动缓存后安装验证 `dist` 包并重启，核实 `extensions.json` 为 `0.3.17`、`active=true`、`appDisabled=false`，7 份用户 JSON 文件哈希未变。未公开发布。
 - [x] **公开发布验收（2026-12-26）**：推送 `main` 与标签 `v0.3.17`（指向 `5e148c4`）。[分支检查](https://github.com/ZhangZhuorui5850/PaperGuide/actions/runs/51954370545)通过；tag 事件部署 Pages 受仓库环境规则限制（仅允许 `main`），通过 `main` 分支 `workflow_dispatch` 运行 [发布与 Pages 部署](https://github.com/ZhangZhuorui5850/PaperGuide/actions/runs/51954510127)全量通过。已从公网回下载 [PaperGuide-0.3.17.xpi](https://github.com/ZhangZhuorui5850/PaperGuide/releases/download/v0.3.17/PaperGuide-0.3.17.xpi) 校验 SHA-256 与本地构建包一致（`42e955aeb8c6c0912b7901a4f4c9ba507cdc31812b284d73f6fe5202be2f782d`），`scripts/update_manifest.py verify` 核验线上 [updates.json](https://zhangzhuorui5850.github.io/PaperGuide/updates.json) 同时保留 `0.3.6` 与 `0.3.17` 条目且哈希一致。
-- [ ] **未测项**：本机终端无 macOS 辅助功能权限，日常 Zotero 菜单交互待用户实际使用时目视复核；旧版 `0.3.6` 通过公网 `updates.json` 跨版本自动升级未在隔离真机实跑完成（本地 `scripts/test_update.py` 与线上清单格式/哈希均已通过）。
+- [x] **日常界面验收（2026-12-26）**：通过 macOS 原生 `AXUIElement` 实测日常 Zotero `0.3.17`：工具菜单 `PaperGuide` 展开全部 6 项均可用（含 `任务状态：空闲`、`生成论文笔记`、`生成综述笔记`、`离线重排缓存导读`、`重新生成 AI 导读…`、`阅读设置…`）；实点打开 `PaperGuide · 阅读笔记` 阅读设置窗口核对核心控件正常并安全关闭；7 份用户 JSON 文件哈希保持不变。
+- [ ] **未测项**：旧版 `0.3.6` 通过公网 `updates.json` 跨版本自动升级未在隔离真机实跑完成（本地 `scripts/test_update.py` 与线上清单格式/哈希均已通过）。
 
 ## 变更记录
 
