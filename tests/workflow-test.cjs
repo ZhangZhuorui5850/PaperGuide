@@ -3066,6 +3066,36 @@ function figureRegression(c) {
     {label:'原文短引',text:'The rectangle marks the wake.'}];
   assert(c.PG_Render.auditFigureSections(legacy,sources,9).some(x=>x.label==='数字待核对'));
   assert.equal(legacy[0].text,'训练 5000 点，占 1%');
+  const rich = read({route:'比较左右',contrast:'观察颜色变化',implication:'考虑采样条件',
+    panels:[{name:'顶部',observation:'左蓝右红；红色为正速度',ticks:'y 轴 -5、0、5',
+      range:'y 轴明确标注 -5 至 5',rangeExplicit:true}]});
+  for (const term of ['比较左右','观察颜色变化','考虑采样条件','左蓝右红','范围待核对']) assert(rich.includes(term));
+  assert(!rich.includes('红色为正速度'));
+  const long = 'The pro-\nposed method uses λ 1 and the gain list 600, 600, 250. '+'Evidence '.repeat(24);
+  const check = (quote,conditions) => checked([{page:9,quote,conditions}],[{page:9,text:long}]);
+  assert(check(long.replace('pro-\nposed','proposed').replace('λ 1','λ₁'),'增益 600、600、250').includes('增益 600'));
+  assert(check(long,'增益 600600').includes('数字待核对'));
+  assert(check('gain list 60','60').includes('未找到可核验'));
+  for (const word of ['fine-tuning','finetuning']) {
+    const entry = {page:9,quote:'A '+word+' example',conditions:'示例条件'};
+    assert(checked([entry],[{page:9,text:'A fine-\ntuning example'}]).includes('示例条件'));
+  }
+  const table = 'Table 2: transport errors\nModels s = 10 s = 20\nAA 0 . 01 0.02\nBB 0.03 0.04';
+  const fig = {page:1,id:'1',caption:'Figure 1: transport'};
+  const input = [{label:'图中观察 · transport',text:'曲线'},
+    {label:'估读（非精确值）',text:'AA 3×10^{-2} 至 4×10^{-2}；BB 1×10^{-2} 至 2×10^{-2}'},
+    {label:'本面板色标或图例',text:'AA BB'},{label:'本图能支持',text:'比较'}];
+  const layout = (tables,sections=input)=>c.PG_Render.arrangeFigure(sections,['See Table 2.\n'+fig.caption,...tables],fig);
+  const ranked = layout([table]);
+  assert.equal(ranked[0].text,'比较');
+  assert(ranked.some(x=>x.text.includes('排序与表格冲突') && x.text.includes('AA 0.01–0.02')));
+  assert(!ranked.some(x=>x.label.startsWith('估读')));
+  for (const out of [layout([table,table]),layout([table],input.slice(0,2)),layout([table.replace('transport','reaction')])]) {
+    assert(out.some(x=>x.label.startsWith('估读')) && !out.some(x=>x.label.startsWith('原表对照')));
+  }
+  const grouped = c.PG_Render.arrangeFigure(['a','b'].flatMap(id=>[
+    {label:'图中观察 · '+id,text:id},{label:'轴与刻度',text:'0、5、10'}]),[],f);
+  assert.equal(grouped.filter(x=>x.label.includes('轴与刻度')).length,1);
   assert.throws(()=>read({panels:'旧版格式'}),/图号/);
 }
 

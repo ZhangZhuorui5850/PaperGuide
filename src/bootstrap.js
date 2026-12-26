@@ -1875,9 +1875,11 @@ const FIGURE_INSTRUCTIONS = [
   'scale 仅写本面板明确标注的色标或图例，禁止跨面板套用。没有独立色标时填空，不推断符号或数值。timeSeries 仅在可见连续时间序列时为 true，单帧和带时间轴的采样点云不能证明相位差或周期。',
   'observation 只讲直接可见的分布、对照或架构数据流。正文条件每条只写一个事实，附页码及包含对应数字和单位的连续原文。优先提取样本量及占比、网络层数和宽度、观测变量、未监督量和待识别参数，缺证据不猜。设计理由说明为什么这样采样、对照或构造模型。推断必须注明前提。说明关联图或公式怎样补充证据，不编造编号。',
   '每栏只写新增信息，不复述观察。估读仅写数值与不确定性。缺失的可选内容用空字符串，缺正文依据用空数组。conclusion 限于本图支持的判断，limits 指出本图不能证明什么和还需要的证据。',
-  JSON.stringify({id:'数字',page:1,visible:true,question:'研究问题',
+  '先判断图型。架构或流程按输入、分支、合并、输出关联公式。曲线按图例确认方法、线型、对数轴、单位和控制变量，对照正文或表格检查排名，冲突或看不清时不要报数。雷达图逐轴说明优劣方向和代价。场图分别列出色标单位。照片和演化序列区分时间和路径参数，勿填写无关坐标色标。',
+  'route 给出按图型阅读的具体路径，contrast 只讲关键差异和例外，合并共性。解释实验条件如何影响结果，优先比较指标和误差，区分直接观测、重建和推断。作者结论须列入 evidence，以“作者报告”开头，写清适用条件。implication 写出带前提的研究启发及可验证建议。无需为了简短省略关键机制或反例。',
+  JSON.stringify({id:'数字',page:1,visible:true,question:'研究问题',route:'阅读路径',contrast:'关键差异',implication:'研究启发',
     panels:[{name:'位置或编号',ticks:'轴和刻度',range:'明确标注的端点',rangeExplicit:false,estimate:'估读值',scale:'本面板色标',timeSeries:false,observation:'图中观察'}],
-    evidence:[{page:1,quote:'逐字短引，至多180字符',conditions:'一个条件，数值沿用原文格式'}],
+    evidence:[{page:1,quote:'连续逐字原文，包含限定条件',conditions:'一个条件，数值沿用原文格式'}],
     design:'设计理由',inference:'有条件的推断',connections:'关联图或公式与作用',conclusion:'能支持',limits:'不能证明'})
 ].join('\n');
 
@@ -1889,17 +1891,22 @@ function figureAnswer(raw,f,model,sources = []) {
       !raw.panels.every(p => field(p?.name) && field(p.observation))) {
     throw Error('图号、页码或解读不完整，已保留原结果。可能已计费，未重试。');
   }
-  const hasScale = p => field(p.scale) && !/未知|不明|未标|缺失|不清|无色标|^无$|^N\/A$/i.test(p.scale.trim());
-  const guardClaim = (s,panels) => {
+  const hasScale = p => field(p.scale) && !/未知|不明|未标|未见独立|无独立色标$|缺失|不清|无色标|^无$|^N\/A$/i.test(p.scale.trim());
+  const guardPart = (s,panels) => {
     if (!field(s)) return '';
     if (panels.some(p=>!hasScale(p)) && /正负|[红蓝].{0,12}[正负]|[正负]值|[正负]速度/.test(s))
-      return '色标依据不足，请核对原图，暂不判定正负。';
+      return '色标依据不足，不沿用其他面板色标，暂不判定正负。';
     if (panels.some(p=>p.timeSeries !== true) && /相位|周期性|周期为/.test(s))
       return '缺少连续时间证据，暂不判定周期或相位。';
     return s;
   };
+  const guardClaim = (text,panels) => field(text) ?
+    text.split(/(?<=[。；！？])|(?<=，)(?=两图|两侧|红色|蓝色|图中|存在)/)
+      .map(x=>guardPart(x,panels)).join('').replace(/，(?=色标依据不足|缺少连续时间)/g,'。') : '';
   const draft = [];
   const add = (label,text) => { if (field(text)) draft.push({label,text}); };
+  add('阅读路径',guardClaim(raw.route,raw.panels));
+  add('关键差异',guardClaim(raw.contrast,raw.panels));
   for (const p of raw.panels) {
     add('图中观察 · '+p.name,guardClaim(p.observation,[p]));
     add('轴与刻度',p.ticks);
@@ -1907,7 +1914,7 @@ function figureAnswer(raw,f,model,sources = []) {
       add('图示范围（待核对）', p.rangeExplicit === true ? p.range : '未确认端点，不以刻度代替边界。');
     }
     if (field(p.estimate)) add('估读（非精确值）',guardClaim(p.estimate,[p]));
-    add('本面板色标或图例',hasScale(p) ? p.scale : '未确认，不沿用其他面板色标。');
+    if (hasScale(p)) add('本面板色标或图例',p.scale);
   }
   const facts = Array.isArray(raw.evidence) ? raw.evidence : [raw.evidence];
   for (const e of facts.slice(0,12)) {
@@ -1917,13 +1924,14 @@ function figureAnswer(raw,f,model,sources = []) {
   }
   if (!draft.some(s=>s.label.startsWith('正文条件'))) add('正文条件','未找到可核验短引，请回原文确认。');
   add('设计理由（解读）',guardClaim(raw.design,raw.panels));
-  add('推断',guardClaim(raw.inference,raw.panels));
+  add('推断（AI）',guardClaim(raw.inference,raw.panels));
+  add('研究启发（AI）',guardClaim(raw.implication,raw.panels));
   add('关联图与公式',guardClaim(raw.connections,raw.panels));
   add('本图能支持',guardClaim(raw.conclusion,raw.panels));
   add('本图不能证明',raw.limits);
   const sections = M().render.auditFigureSections(draft,sources,f.page);
   return {id:f.id,page:f.page,verified:true,caption:f.caption,anchor:f.caption,kind:'figure',
-    label:'Fig. '+f.id+' · 深入解读 · '+model,why:raw.question,sections,auditVersion:1,
+    label:'Fig. '+f.id+' · 深入解读 · '+model,why:raw.question,sections,auditVersion:2,
     reading:sections.map(s=>s.label+'：'+s.text).join('\n')};
 }
 
@@ -3469,6 +3477,22 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     if (w.closed) return;
     const doc = new DOMParser().parseFromString('<!doctype html><body>' + text, 'text/html');
     $('preview').replaceChildren(...Array.from(doc.body.childNodes, n => d.importNode(n, true)));
+    // Collapse only the live preview. Zotero saves the complete, flat note.
+    for (const marker of $('preview').querySelectorAll('strong')) {
+      if (marker.textContent !== '面板与原文详解') continue;
+      const li = marker.closest('li');
+      if (!li) continue;
+      const range = d.createRange();
+      range.setStartAfter(marker);
+      range.setEnd(li,li.childNodes.length);
+      const details = d.createElementNS('http://www.w3.org/1999/xhtml','details');
+      const summary = d.createElementNS('http://www.w3.org/1999/xhtml','summary');
+      summary.textContent = '面板与原文详解';
+      summary.style.cursor = 'pointer';
+      details.append(summary,range.extractContents());
+      marker.remove();
+      li.appendChild(details);
+    }
     $('main').scrollTop = 0;
     record = r;
     showFigures(r,cfg);

@@ -678,10 +678,15 @@
     const lines = [];
     if (Array.isArray(item.sections) && item.sections.length) {
       if (hasWhy) lines.push(formatInline(item.why));
+      let detail = false;
       for (const section of item.sections) {
+        if (!detail && section?.label?.startsWith('图中观察')) {
+          detail = true;
+          lines.push('<strong>面板与原文详解</strong>');
+        }
         if (str(section?.label) && str(section.text)) {
           lines.push('<strong>' + esc(section.label) + '</strong>　' +
-            (section.label === '原文短引' || section.label.startsWith('同页核对线索') ? esc(section.text) : formatInline(section.text)));
+            (section.label.startsWith('原表摘录') || section.label.startsWith('关联表格线索') || section.label === '原文短引' || section.label.startsWith('同页核对线索') ? esc(section.text) : formatInline(section.text)));
         }
       }
     } else if (hasStructured) {
@@ -843,7 +848,8 @@
     if (!domain) return '';
     const axes = [];
     for (const axis of ['x','y']) {
-      const match = figurePlain(text).match(new RegExp('\\b'+axis+'\\s*(?:轴)?\\s*[约≈:=∈为]*\\s*'+axisInterval,'i'));
+      const match = figurePlain(text).replace(/明确标注|范围为|从/g,'')
+        .replace(/(-?\d+(?:\.\d+)?)\s*(?:至|到|–|~)\s*(-?\d+(?:\.\d+)?)/g,'[$1,$2]').match(new RegExp('\\b'+axis+'\\s*(?:轴)?\\s*[约≈:=∈为]*\\s*'+axisInterval,'i'));
       if (!match) continue;
       const [a,b] = endpoints(match);
       if (a !== domain[axis][0] || b !== domain[axis][1]) axes.push(axis+' ∈ ['+domain[axis].join(', ')+']');
@@ -853,7 +859,8 @@
   }
 
   function figureNumbers(text) {
-    const normalized = figurePlain(text).replace(/\\%/g,'%').replace(/(\d)\s*,\s*(?=\d{3}(?!\d))/g,'$1')
+    const normalized = figurePlain(text).replace(/\\%/g,'%').replace(/(\d)\s*\.\s*(?=\d)/g,'$1.')
+      .replace(/(\d)(?:,|\s+,\s*)(?=\d{3}(?!\d))/g,'$1')
       .replace(/(\d)\s+%/g,'$1%').replace(/-\s+(?=\d)/g,'-');
     return normalized.match(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?/g) || [];
   }
@@ -883,8 +890,175 @@
     });
   }
 
+  // Preserve numeric boundaries. A printed subscript may be separated from its variable.
+  function quoteKey(s) {
+    return figurePlain(s.replace(/([a-z])-\s*\n\s*(?=[a-z])/g,'$1')).replace(/\\(lambda|nu|alpha|beta|Delta)\b/g,(_,k)=>
+      ({lambda:'λ',nu:'ν',alpha:'α',beta:'β',Delta:'Δ'})[k])
+      .replace(/([a-zA-Zα-ωΑ-Ω])[_^]\{?(\d+)\}?/g,'$1$2')
+      .replace(/(\d)\s*([.,])\s*(?=\d)/g,'$1$2')
+      .replace(/(\d)\s+(?=\d)/g,'$1|').replace(/[$\s]/g,'');
+  }
+
+  function locateQuote(source,quote) {
+    const q = quoteKey(quote);
+    // A hyphen at the line break can be part of a compound or only a soft break.
+    return containsQuote(quoteKey(source),q) ||
+      (source.includes('-\n') && containsQuote(quoteKey(source.replace(/-\n/g,'-')),q));
+  }
+
+  function containsQuote(body,q) {
+    if (q.length < 4) return false;
+    for (let i=body.indexOf(q);i>=0;i=body.indexOf(q,i+1)) {
+      if (/^\d/.test(q) && /(?:\d[.,]?|-)$/.test(body.slice(0,i))) continue;
+      if (/\d$/.test(q) && /^(?:\d|[.,]\d|%)/.test(body.slice(i+q.length))) continue;
+      return true;
+    }
+    return false;
+  }
+
+  // Local only. A reference is a pointer, not proof of a shared experimental condition.
+  function linkedTables(pages,f) {
+    const page = pages[f.page-1] || '';
+    const at = page.split(/\r?\n/).findIndex(line=>figurePlain(line)===figurePlain(f.caption || ''));
+    const lines = page.split(/\r?\n/);
+    const nearby = at<0 ? '' : lines.slice(Math.max(0,at-3),at+2)
+      .filter(line=>!/^\s*(?:Table\s+|表\s*)\d/i.test(line)).join(' ');
+    const mention = new RegExp('(?:\\bFig(?:ure)?\\.?\\s*|图\\s*)'+f.id+'(?!\\d)','i');
+    const context = [nearby,...figureReferences(pages,f).map(r=>{
+      const i = r.text.search(mention);
+      return i<0 ? '' : r.text.slice(Math.max(0,i-110),i+110);
+    })].join(' ');
+    const ids = new Set();
+    for (const m of context.matchAll(/(?:\bTables?\s+|表\s*)(\d+(?:\s*[,、]\s*\d+)*)(?!\d|\.\d)/gi))
+      for (const id of m[1].match(/\d+/g)) ids.add(id);
+    if (!ids.size) return [];
+    const found = new Map();
+    pages.forEach((text,i)=>{
+      const rows = String(text||'').split(/\r?\n/).map(line=>figurePlain(line).replace(/(\d)\s*\.\s*(?=\d)/g,'$1.'));
+      for (let j=0;j<rows.length;j++) {
+        const m = rows[j].match(/^(?:Table\s+|表\s*)(\d+)(?:[:：]\s*|\.\s+|\s+)(.+)/i);
+        if (!m || !ids.has(m[1]) || /^(?:shows|lists|reports|presents|summarizes)\b/i.test(m[2])) continue;
+        const block = [];
+        for (const row of rows.slice(j+1,j+40)) {
+          if (/^(?:Table|Fig(?:ure)?\.?|表|图)\s*\d/i.test(row)) break;
+          block.push(row);
+        }
+        if (!block.some(r=>/\d/.test(r))) continue;
+        found.set(m[1],found.has(m[1]) ? null : {id:m[1],title:m[2],page:i+1,block});
+      }
+    });
+    return [...found.values()].filter(Boolean).slice(0,6);
+  }
+
+  function compareRows(table,panel,estimate,legend) {
+    const {block,title} = table;
+    const words = panel.toLowerCase().match(/[a-z]{4,}/g) || [];
+    if (!words.some(w=>!['equation','panel','figure','error','relative','model','results'].includes(w) &&
+        title.toLowerCase().includes(w))) return [];
+    const cols = block[0]?.match(/\b\w+\s*=\s*\d+(?![\w.])/g);
+    if (!cols || cols.length<2 || new Set(cols).size!==cols.length ||
+        new Set(cols.map(c=>c.split('=')[0].trim())).size!==1) return [];
+    const rows = [];
+    for (const line of block.slice(1)) {
+      const [key,...cells] = line.split(' ');
+      if (!/^[A-Za-z][\w-]+$/.test(key) || cells.length!==cols.length ||
+          !cells.every(x=>/^-?\d+(?:\.\d+)?$/.test(x) && Number.isFinite(Number(x)))) continue;
+      if (rows.some(r=>r.key===key)) return [];
+      rows.push({key,values:cells.map(Number)});
+    }
+    const names = s=>s.match(/[A-Za-z][\w-]*/g)||[];
+    const estimated = names(estimate), listed = names(legend);
+    const linked = rows.filter(r=>estimated.includes(r.key) && listed.includes(r.key));
+    if (linked.length<2) return [];
+    const low = linked.find(a=>linked.every(b=>a===b || a.values.every((v,i)=>v<b.values[i])));
+    const ranges = linked.map(({key,values})=>key+' '+Math.min(...values)+'–'+Math.max(...values));
+    const reported = estimate.replace(/\$|[{}]/g,'').replace(/\\times/g,'×');
+    const bounds = new Map();
+    for (const sentence of reported.split(/[；。;]/)) {
+      const method = sentence.match(/^\s*([A-Za-z][\w-]*)/)?.[1];
+      if (!method || !linked.some(row=>row.key===method)) continue;
+      const values = Array.from(sentence.slice(sentence.indexOf(method)+method.length)
+        .matchAll(/(\d+(?:\.\d+)?)\s*×\s*10\^(-?\d+)/g),m=>Number(m[1])*10**Number(m[2]));
+      const interval = sentence.match(/(\d+\.\d+)\s*(?:至|到|–|~)\s*(\d+\.\d+)/);
+      if (values.length===2 && values.every(Number.isFinite)) bounds.set(method,values);
+      else if (!values.length && interval) bounds.set(method,interval.slice(1).map(Number));
+    }
+    const conflict = low && bounds.has(low.key) && linked.some(r=>r!==low && bounds.has(r.key) &&
+      Math.max(...bounds.get(r.key)) <= Math.min(...bounds.get(low.key)));
+    return [{label:'原表对照 · 表 '+table.id+' · 第 '+table.page+' 页',
+      text:(conflict?'估读排序与表格冲突。':'')+title+'（'+cols.join('、')+'）。'+(low ? low.key+' 在以下方法中各列数值均最低。':'')+
+        ranges.join('，')+'。请核对指标和图例，以原表为准，已略去该面板的曲线估读。'}];
+  }
+
+  function arrangeFigure(sections,pages,f) {
+    const tables = linkedTables(pages,f);
+    const lead = [], body = [], common = new Map();
+    sections = sections.filter(s=>str(s?.label) && str(s.text));
+    const panels = sections.filter(s=>s.label.startsWith('图中观察'));
+    let panel = '';
+    const legends = new Map();
+    for (const s of sections) {
+      if (s.label.startsWith('图中观察')) panel = s.label;
+      if (s.label.startsWith('本面板色标')) legends.set(panel,s.text);
+      if (/^(轴与刻度|本面板色标|图示范围|刻度与边界|估读)/.test(s.label) && panels.length>1) {
+        const key = s.label+'\n'+s.text;
+        if (!common.has(key)) common.set(key,new Set());
+        common.get(key).add(panel);
+      }
+    }
+    const shared = new Set();
+    for (const s of sections) {
+      const {label,text} = s;
+      if (label.startsWith('图中观察')) panel = label;
+      if (/^本面板色标/.test(label) && /^(未确认|未见独立|无独立)/.test(text)) continue;
+      if (/^估读/.test(label)) {
+        const matches = tables.flatMap(t=>compareRows(t,panel,text,legends.get(panel)||''));
+        if (matches.length===1) { lead.push(...matches); continue; }
+      }
+      const key = label+'\n'+text;
+      if (common.get(key)?.size===panels.length && panels.length>1) {
+        if (!shared.has(key)) body.push({label:'各面板共用 · '+label,text});
+        shared.add(key);
+        continue;
+      }
+      if (label==='本图能支持' && /(?:采样|数据点|样本)/.test(text) && /\d/.test(text) &&
+          sections.some(x=>x.label.startsWith('正文条件 ·') && /采样|数据点|样本/.test(x.text) &&
+            figureNumbers(x.text).some(n=>figureNumbers(text).includes(n)))) {
+        lead.push({label:'本图能支持（结合正文，样本数请查原文）',text});
+        continue;
+      }
+      if (/^(本图能支持|本图不能证明|范围待核对|阅读路径|关键差异|研究启发|排名待核对)/.test(label)) lead.push(s);
+      else if (label.startsWith('正文条件 ·') && /^作者/.test(text)) body.push({label:label.replace('正文条件','作者陈述'),text});
+      else if (label==='正文条件' && body.some(x=>x.label===label && x.text===text)) continue;
+      else body.push(s);
+    }
+    for (const t of tables) {
+      body.push({label:'关联表格线索 · 表 '+t.id+' · 第 '+t.page+' 页',text:t.title});
+      const errors = t.block.filter(x=>/^(prediction|test|validation) error\b/i.test(x));
+      if (errors.length===1 && errors[0].includes('±')) {
+        const heads = t.block.slice(0,4).filter(x=>/model|Hz/i.test(x));
+        if (heads.length) lead.push({label:'原表摘录 · 请核对列顺序',text:heads.join(' / ')+' · '+errors[0].replace(/(\([^)]*\))\s+\d+(?:\s+\d+)*$/,'$1')});
+      }
+    }
+    if (!lead.some(s=>s.label==='阅读路径')) {
+      const cues = panels.map(s=>s.label+' '+s.text).join(' ');
+      const guide = [
+        [/雷达图/,'逐轴看成本与误差的方向，再对照训练曲线和快照的比较条件。'],
+        [/照片|姿态序列/,'先看姿态顺序，再查时间与控制条件。照片不能量化跟踪误差。'],
+        [/架构|流程图|支路|architecture/i,'从输入沿箭头追踪分支与合并点，对照公式或训练和部署条件。'],
+        [/误差|预测曲线|参考曲线/,'先核对方法、线型和坐标尺度，再在相同条件下比较差异。'],
+        [/采样路径|亚稳态/,'先找两端状态，再沿路径参数读中间形态。'],
+        [/温度场|速度场|涡量/,'分开看观测与重建，对照每个面板自己的色标和单位。']
+      ].find(([pattern])=>pattern.test(cues));
+      if (guide) lead.push({label:'阅读路径',text:guide[1]});
+    }
+    lead.sort((a,b)=>Number(b.label.startsWith('本图能支持'))-Number(a.label.startsWith('本图能支持')));
+    return [...lead,...body];
+  }
+
   function auditFigureSections(sections,sources,page) {
     const domain = figureDomain(sources);
+    let ticks = '';
     const out = [], quotes = [], seen = new Set(), facts = new Set();
     const append = (label,text) => out.push({label,text});
     const norm = s => s.replace(/\s+/g,' ').trim();
@@ -898,19 +1072,29 @@
         if (seen.has(key)) continue;
         seen.add(key);
       }
+      if (label.startsWith('图中观察')) ticks = '';
+      if (label==='轴与刻度') ticks = text;
       if (label.startsWith('图示范围')) {
         const warning = rangeWarning(text,domain);
         if (warning) {
           append('范围待核对',warning);
           continue;
         }
+        if (ticks && /轴|[xy]\s*[=:∈]|横坐标|纵坐标/i.test(text) && !/未确认端点/.test(text)) {
+          const values = figureNumbers(ticks);
+          const edges = figureNumbers(text.replace(/(\d)[–—-](?=\d)/g,'$1 至 '));
+          if (edges.length>=2 && edges.every(x=>values.includes(x))) {
+            append('刻度与边界','所列端点均见于刻度，未独立确认显示边界。');
+            continue;
+          }
+        }
       }
       const fact = label.match(/^正文条件 · PDF 第 (\d+) 页/);
       if (fact) {
         const n = Number(fact[1]);
         const quote = sections[i+1]?.label === '原文短引' ? sections[++i].text : '';
-        if (!str(quote) || norm(quote).length < 6 || quote.length>180 ||
-            !sources.some(s=>s.page===n && norm(s.text).includes(norm(quote)))) {
+        if (!str(quote) || norm(quote).length < 6 ||
+            !sources.some(s=>s.page===n && locateQuote(s.text,quote))) {
           append('正文条件','未找到可核验短引，请回原文确认。');
           continue;
         }
@@ -925,7 +1109,7 @@
       }
       append(label,text);
     }
-    const extra = experimentExcerpts(pageBody).filter(e=>!quotes.some(q=>q.includes(e.quote)));
+    const extra = experimentExcerpts(pageBody).filter(e=>!quotes.some(q=>quoteKey(q).includes(quoteKey(e.quote))));
     for (const e of extra) append('同页核对线索 · '+e.label+' · 第 '+page+' 页',e.quote);
     return out;
   }
@@ -1197,9 +1381,10 @@
             if (!v || v.caption !== f.caption || v.page !== f.page ||
                 (v.historical && figureMatch(record,f))) return null;
             let display = v;
-            if (!v.auditVersion && Array.isArray(v.sections)) {
+            if (Array.isArray(v.sections)) {
               const sources = [{page:f.page,text:record.pageTexts[f.page-1]},...figureReferences(record.pageTexts,f)];
-              display = {...v,sections:auditFigureSections(v.sections,sources,f.page)};
+              const checked = v.auditVersion>=2 ? v.sections : auditFigureSections(v.sections,sources,f.page);
+              display = {...v,sections:arrangeFigure(checked,record.pageTexts,f)};
             }
             return {v,html:renderVisualItem(display,pdf,lib,total)};
           }).filter(e => e?.html);
@@ -1420,7 +1605,7 @@
     renderTargetLinks,
     renderStructure,
     figureReferences,
-    auditFigureSections,
+    auditFigureSections, arrangeFigure,
     figureCatalog,
     figureMatch,
     renderVisualItem,
