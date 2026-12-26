@@ -528,7 +528,14 @@ function attachNoteEditorDocument(doc) {
       entry.pendingClick = null;
       if (closed) return;
       const hit = findPreviewableNoteLink(doc, ev.target);
-      if (!hit) return;
+      if (!hit) {
+        const hw = resolveHostWindow(doc);
+        const active = hw ? openPreviewPopups.get(hw) : null;
+        if (active && !active.isPinned()) {
+          closePdfPreviewPopup(hw);
+        }
+        return;
+      }
       const P = M().pdfPreview;
       const action = P.classifyLinkClick(ev, isMacPlatform());
       if (action === 'ignore') return;
@@ -1308,6 +1315,7 @@ function closeAllPdfPreviewPopups() {
       const en = Services.wm.getEnumerator(null);
       while (en.hasMoreElements()) {
         const win = en.getNext();
+        try { win?.document?.getElementById?.('pg-pdf-preview-bubble')?.remove(); } catch {}
         try { win?.document?.getElementById?.('pg-pdf-preview-overlay')?.remove(); } catch {}
         try { win?.document?.getElementById?.('pg-pdf-preview-style')?.remove(); } catch {}
       }
@@ -1315,14 +1323,54 @@ function closeAllPdfPreviewPopups() {
   } catch {}
 }
 
-function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = null, recordHint = null, source = 'note-editor' }) {
+function getAnchorRectInHost(linkEl, hostWin) {
+  if (!linkEl || !hostWin || typeof linkEl.getBoundingClientRect !== 'function') return null;
+  try {
+    const r = linkEl.getBoundingClientRect();
+    let left = Number(r.left) || 0;
+    let top = Number(r.top) || 0;
+    const width = Number(r.width) || 0;
+    const height = Number(r.height) || 0;
+    let curWin = linkEl.ownerDocument?.defaultView || null;
+    let steps = 0;
+    while (curWin && curWin !== hostWin && steps < 8) {
+      let frame = null;
+      try { frame = curWin.frameElement; } catch {}
+      if (!frame) {
+        try { frame = curWin.browsingContext?.embedderElement; } catch {}
+      }
+      if (!frame) {
+        try { frame = curWin.docShell?.chromeEventHandler; } catch {}
+      }
+      if (!frame || typeof frame.getBoundingClientRect !== 'function') break;
+      const fr = frame.getBoundingClientRect();
+      left += Number(fr.left) || 0;
+      top += Number(fr.top) || 0;
+      curWin = frame.ownerDocument?.defaultView || null;
+      steps++;
+    }
+    return { left, top, right: left + width, bottom: top + height, width, height };
+  } catch {
+    return null;
+  }
+}
+
+function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, anchorRect = null, pdfHint = null, recordHint = null, source = 'note-editor' }) {
   if (!hostWin || hostWin.closed || closed) return null;
   const hostDoc = hostWin.document;
   if (!hostDoc || !hostDoc.documentElement) return null;
 
+  // Reuse existing floating bubble when already open (keeps pinned/dragged position seamlessly)
+  const existing = openPreviewPopups.get(hostWin);
+  if (existing && typeof existing.updateTarget === 'function') {
+    existing.updateTarget({ sourceDoc, parsed, context, anchorRect, pdfHint, recordHint, source });
+    return existing;
+  }
+
   closePdfPreviewPopup(hostWin);
   ensurePreviewPopupStyle(hostDoc);
 
+  const P = M().pdfPreview;
   const el = (tag, cls, text) => {
     const node = hostDoc.createElementNS(XHTML_NS, tag);
     if (cls) node.className = cls;
@@ -1330,78 +1378,70 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
     return node;
   };
 
-  const prevFocus = hostDoc.activeElement || null;
-  const isFigure = context?.kind === 'figure';
+  let currentParsed = parsed;
+  let currentContext = context;
+  let currentPdfHint = pdfHint;
+  let currentRecordHint = recordHint;
+  let currentAnchorRect = anchorRect;
   let currentMode = context?.preferredMode === 'crop' ? 'crop' : 'page';
   let cropUnavailable = false;
+  let isPinned = false;
+  let customMoved = false;
+  let customResized = false;
   let zoomPercent = null; // null = fit mode
   let requestSeq = 0;
   let destroyed = false;
   let lastResult = null;
-  let dragState = null;
+  let imgDragState = null;
+  let bubbleDragState = null;
+  let resizeState = null;
 
-  const overlay = el('div');
-  overlay.id = 'pg-pdf-preview-overlay';
-  overlay.setAttribute('role', 'dialog');
-  overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', 'PaperGuide PDF 原页预览');
-  overlay.setAttribute('data-pg-source', source);
-  overlay.setAttribute('data-theme', detectHostTheme(hostWin, sourceDoc));
+  const bubble = el('div');
+  bubble.id = 'pg-pdf-preview-bubble';
+  bubble.setAttribute('role', 'dialog');
+  bubble.setAttribute('aria-modal', 'false');
+  bubble.setAttribute('aria-label', 'PaperGuide PDF 气泡预览');
+  bubble.setAttribute('data-pg-source', source);
+  bubble.setAttribute('data-theme', detectHostTheme(hostWin, sourceDoc));
+  bubble.setAttribute('tabindex', '-1');
 
-  const dialog = el('div', 'pg-pv-dialog');
-  const ribbon = el('div', 'pg-pv-ribbon');
+  const arrow = el('div', 'pg-pv-arrow');
+  arrow.setAttribute('data-side', 'none');
 
-  // Header
+  const shell = el('div', 'pg-pv-shell');
+
+  // Header (draggable handle)
   const header = el('div', 'pg-pv-header');
   const titleGroup = el('div', 'pg-pv-title-group');
-  const badge = el('span', 'pg-pv-badge', context?.kindLabel || '原页');
+  const grip = el('span', 'pg-pv-grip', '⋮⋮');
+  grip.setAttribute('aria-hidden', 'true');
+  const badge = el('span', 'pg-pv-badge');
   const titles = el('div', 'pg-pv-titles');
-  const titleEl = el('div', 'pg-pv-title', context?.title || ('PDF 第 ' + parsed.page + ' 页'));
-  const subtitleEl = el('div', 'pg-pv-subtitle', 'PDF 第 ' + parsed.page + ' 页 · 准备渲染…');
+  const titleEl = el('div', 'pg-pv-title');
+  const subtitleEl = el('div', 'pg-pv-subtitle');
   titles.append(titleEl, subtitleEl);
-  titleGroup.append(badge, titles);
+  titleGroup.append(grip, badge, titles);
 
   const controls = el('div', 'pg-pv-controls');
 
-  let cropBtn = null;
-  let pageBtn = null;
-  if (isFigure) {
-    const seg = el('div', 'pg-pv-seg');
-    seg.setAttribute('role', 'group');
-    seg.setAttribute('aria-label', '视图模式');
-    cropBtn = el('button', '', '局部高清');
-    cropBtn.type = 'button';
-    cropBtn.setAttribute('data-mode', 'crop');
-    pageBtn = el('button', '', '高清整页');
-    pageBtn.type = 'button';
-    pageBtn.setAttribute('data-mode', 'page');
-    seg.append(cropBtn, pageBtn);
-    controls.append(seg);
-  }
+  const modeBtn = el('button', 'pg-pv-btn', '切整页');
+  modeBtn.type = 'button';
+  modeBtn.setAttribute('data-action', 'toggle-mode');
 
-  const zoomBox = el('div', 'pg-pv-zoom');
-  const zoomOutBtn = el('button', '', '−');
-  zoomOutBtn.type = 'button';
-  zoomOutBtn.title = '缩小 (-)';
-  zoomOutBtn.setAttribute('aria-label', '缩小');
-  const zoomResetBtn = el('button', 'pg-pv-zoom-reset', '适应');
-  zoomResetBtn.type = 'button';
-  zoomResetBtn.title = '适应窗口 (0)';
-  const zoomInBtn = el('button', '', '+');
-  zoomInBtn.type = 'button';
-  zoomInBtn.title = '放大 (+)';
-  zoomInBtn.setAttribute('aria-label', '放大');
-  zoomBox.append(zoomOutBtn, zoomResetBtn, zoomInBtn);
+  const pinBtn = el('button', 'pg-pv-btn pg-pv-btn-pin', '📌 钉住');
+  pinBtn.type = 'button';
+  pinBtn.setAttribute('aria-pressed', 'false');
+  pinBtn.title = '钉住浮泡：点击笔记其他区域不会关闭，可边看边写';
 
-  const openPdfBtn = el('button', 'pg-pv-btn pg-pv-btn-primary', '在 PDF 中打开第 ' + parsed.page + ' 页');
+  const openPdfBtn = el('button', 'pg-pv-btn pg-pv-btn-primary');
   openPdfBtn.type = 'button';
 
   const closeBtn = el('button', 'pg-pv-close', '✕');
   closeBtn.type = 'button';
-  closeBtn.title = '关闭预览 (Esc)';
-  closeBtn.setAttribute('aria-label', '关闭预览');
+  closeBtn.title = '关闭浮泡 (Esc)';
+  closeBtn.setAttribute('aria-label', '关闭浮泡');
 
-  controls.append(zoomBox, openPdfBtn, closeBtn);
+  controls.append(modeBtn, pinBtn, openPdfBtn, closeBtn);
   header.append(titleGroup, controls);
 
   // Notice bar (shown when crop falls back to full page)
@@ -1414,22 +1454,128 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
   const stage = el('div', 'pg-pv-stage');
   stage.setAttribute('data-state', 'loading');
 
-  // Footer
+  // Footer with compact zoom + resize handle
   const footer = el('div', 'pg-pv-footer');
-  const modHint = isMacPlatform() ? '⌘ + 单击' : 'Ctrl + 单击';
-  const footerHint = el('span', '', '本地离屏渲染 · 不含私人批注 · ' + modHint + '可直跳 PDF');
-  const footerMeta = el('span', 'pg-pv-footer-meta', 'Esc 关闭');
-  footer.append(footerHint, footerMeta);
+  const footerLeft = el('div', 'pg-pv-footer-left');
+  const zoomBox = el('div', 'pg-pv-zoom');
+  const zoomOutBtn = el('button', '', '−');
+  zoomOutBtn.type = 'button';
+  zoomOutBtn.title = '缩小';
+  zoomOutBtn.setAttribute('aria-label', '缩小');
+  const zoomResetBtn = el('button', 'pg-pv-zoom-reset', '适应');
+  zoomResetBtn.type = 'button';
+  zoomResetBtn.title = '适应浮泡';
+  const zoomInBtn = el('button', '', '+');
+  zoomInBtn.type = 'button';
+  zoomInBtn.title = '放大';
+  zoomInBtn.setAttribute('aria-label', '放大');
+  zoomBox.append(zoomOutBtn, zoomResetBtn, zoomInBtn);
 
-  dialog.append(ribbon, header, noticeBar, stage, footer);
-  overlay.append(dialog);
+  const modHint = isMacPlatform() ? '⌘+单击' : 'Ctrl+单击';
+  const footerHint = el('span', '', '拖动顶栏移动 · ' + modHint + '直跳');
+  footerLeft.append(zoomBox, footerHint);
 
-  function syncModeButtons() {
-    if (!cropBtn || !pageBtn) return;
-    cropBtn.setAttribute('aria-pressed', String(currentMode === 'crop' && !cropUnavailable));
-    pageBtn.setAttribute('aria-pressed', String(currentMode === 'page' || cropUnavailable));
-    cropBtn.disabled = cropUnavailable;
-    cropBtn.title = cropUnavailable ? '当前页未自动定位到独立图框' : '查看局部高清裁图';
+  const footerMeta = el('span', 'pg-pv-footer-meta', '不含私人批注');
+  const resizeHandle = el('div', 'pg-pv-resize-handle');
+  resizeHandle.title = '拖拽调整浮泡大小';
+  resizeHandle.setAttribute('aria-hidden', 'true');
+
+  footer.append(footerLeft, footerMeta, resizeHandle);
+  shell.append(header, noticeBar, stage, footer);
+  bubble.append(arrow, shell);
+
+  function getHostViewport() {
+    const w = Number(hostWin.innerWidth) || Number(hostDoc.documentElement?.clientWidth) || 1024;
+    const h = Number(hostWin.innerHeight) || Number(hostDoc.documentElement?.clientHeight) || 768;
+    return { w: Math.max(340, w), h: Math.max(280, h) };
+  }
+
+  function preferredDimensions(mode) {
+    const vp = getHostViewport();
+    const isCrop = mode === 'crop';
+    const w = Math.min(isCrop ? 480 : 500, Math.max(320, vp.w - 24));
+    const h = Math.min(isCrop ? 390 : 560, Math.max(240, vp.h - 24));
+    return { w: Math.round(w), h: Math.round(h) };
+  }
+
+  function applyPlacement(rectOverride) {
+    const vp = getHostViewport();
+    const dims = customResized
+      ? {
+          w: Math.min(parseFloat(bubble.style.width) || 480, vp.w - 20),
+          h: Math.min(parseFloat(bubble.style.height) || 420, vp.h - 20),
+        }
+      : preferredDimensions(currentMode);
+
+    bubble.style.width = Math.round(dims.w) + 'px';
+    bubble.style.height = Math.round(dims.h) + 'px';
+
+    if (customMoved) {
+      const curL = parseFloat(bubble.style.left) || 12;
+      const curT = parseFloat(bubble.style.top) || 12;
+      bubble.style.left = Math.round(Math.max(10, Math.min(vp.w - dims.w - 10, curL))) + 'px';
+      bubble.style.top = Math.round(Math.max(10, Math.min(vp.h - dims.h - 10, curT))) + 'px';
+      arrow.setAttribute('data-side', 'none');
+      return;
+    }
+
+    const placed = P.computeBubblePlacement({
+      anchorRect: rectOverride !== undefined ? rectOverride : currentAnchorRect,
+      hostWidth: vp.w,
+      hostHeight: vp.h,
+      bubbleWidth: dims.w,
+      bubbleHeight: dims.h,
+      margin: 12,
+      gap: 12,
+    });
+    bubble.style.left = placed.left + 'px';
+    bubble.style.top = placed.top + 'px';
+    arrow.setAttribute('data-side', placed.arrowSide);
+    if (placed.arrowSide === 'top' || placed.arrowSide === 'bottom') {
+      arrow.style.left = placed.arrowOffset + 'px';
+      arrow.style.top = '';
+    } else if (placed.arrowSide === 'left' || placed.arrowSide === 'right') {
+      arrow.style.top = placed.arrowOffset + 'px';
+      arrow.style.left = '';
+    } else {
+      arrow.style.left = '';
+      arrow.style.top = '';
+    }
+  }
+
+  function syncPinState() {
+    pinBtn.setAttribute('aria-pressed', String(isPinned));
+    pinBtn.textContent = isPinned ? '📌 已钉住' : '📌 钉住';
+    bubble.classList.toggle('is-pinned', isPinned);
+  }
+
+  function syncHeaderForTarget() {
+    badge.textContent = currentContext?.kindLabel || '原页';
+    titleEl.textContent = currentContext?.title || ('PDF 第 ' + currentParsed.page + ' 页');
+    openPdfBtn.textContent = '打开第 ' + currentParsed.page + ' 页';
+    openPdfBtn.title = '在 Zotero PDF 阅读器中打开第 ' + currentParsed.page + ' 页';
+  }
+
+  function syncModeButton() {
+    const isFig = currentContext?.kind === 'figure';
+    modeBtn.hidden = !isFig;
+    if (!isFig) return;
+    if (cropUnavailable) {
+      modeBtn.disabled = true;
+      modeBtn.textContent = '仅整页';
+      modeBtn.setAttribute('data-mode', 'page');
+      modeBtn.title = '当前页未自动定位到独立图框';
+    } else if (currentMode === 'crop') {
+      modeBtn.disabled = false;
+      modeBtn.textContent = '切整页';
+      modeBtn.setAttribute('data-mode', 'crop');
+      modeBtn.title = '切换到高清整页';
+    } else {
+      modeBtn.disabled = false;
+      modeBtn.textContent = '回裁图';
+      modeBtn.setAttribute('data-mode', 'page');
+      modeBtn.title = '切回局部高清裁图';
+    }
   }
 
   function applyZoom(img) {
@@ -1441,8 +1587,8 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
       zoomResetBtn.textContent = '适应';
     } else {
       img.className = 'pg-pv-img zoomed-mode';
-      const baseW = img.naturalWidth || lastResult?.width || 900;
-      const targetW = Math.max(160, Math.round(baseW * (zoomPercent / 100)));
+      const baseW = img.naturalWidth || lastResult?.width || 800;
+      const targetW = Math.max(180, Math.round(baseW * (zoomPercent / 100)));
       img.style.width = targetW + 'px';
       img.style.height = 'auto';
       zoomResetBtn.textContent = zoomPercent + '%';
@@ -1453,8 +1599,7 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
     const img = stage.querySelector('img.pg-pv-img');
     if (!img) return;
     const base = zoomPercent === null ? 100 : zoomPercent;
-    const next = Math.max(50, Math.min(300, base + delta));
-    zoomPercent = next;
+    zoomPercent = Math.max(50, Math.min(300, base + delta));
     applyZoom(img);
   }
 
@@ -1471,22 +1616,22 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
     noticeBar.hidden = true;
     const card = el('div', 'pg-pv-state-card');
     const spin = el('div', 'pg-pv-spinner');
-    const t = el('div', 'pg-pv-state-title', '正在本地渲染 PDF 第 ' + parsed.page + ' 页…');
+    const t = el('div', 'pg-pv-state-title', '正在本地渲染第 ' + currentParsed.page + ' 页…');
     const desc = el('div', 'pg-pv-state-desc', currentMode === 'crop'
-      ? '正在定位图框并高清离屏渲染（不含私人批注）'
-      : '正在高清离屏渲染原页（不含私人批注）');
+      ? '定位图框并高清离屏渲染（不含私人批注）'
+      : '高清离屏渲染原页（不含私人批注）');
     const actions = el('div', 'pg-pv-state-actions');
     const fallbackOpen = el('button', 'pg-pv-btn', '直接打开 PDF');
     fallbackOpen.type = 'button';
     fallbackOpen.onclick = () => {
-      openPdfHrefInZotero(parsed.href);
-      closePdfPreviewPopup(hostWin);
+      openPdfHrefInZotero(currentParsed.href);
+      if (!isPinned) closePdfPreviewPopup(hostWin);
     };
     actions.append(fallbackOpen);
     card.append(spin, t, desc, actions);
     stage.append(card);
-    subtitleEl.textContent = 'PDF 第 ' + parsed.page + ' 页 · 渲染中…';
-    footerMeta.textContent = 'Esc 关闭';
+    subtitleEl.textContent = 'PDF 第 ' + currentParsed.page + ' 页 · 渲染中…';
+    footerMeta.textContent = '不含私人批注';
   }
 
   function renderError(message) {
@@ -1494,7 +1639,7 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
     stage.textContent = '';
     noticeBar.hidden = true;
     const card = el('div', 'pg-pv-state-card is-error');
-    const t = el('div', 'pg-pv-state-title', '无法预览 PDF 第 ' + parsed.page + ' 页');
+    const t = el('div', 'pg-pv-state-title', '无法预览 PDF 第 ' + currentParsed.page + ' 页');
     const desc = el('div', 'pg-pv-state-desc', String(message || '本地 PDF 渲染失败，请重试或直接打开 PDF。'));
     const actions = el('div', 'pg-pv-state-actions');
     const retryBtn = el('button', 'pg-pv-btn', '重试渲染');
@@ -1503,13 +1648,13 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
     const directBtn = el('button', 'pg-pv-btn pg-pv-btn-primary', '直接打开 PDF');
     directBtn.type = 'button';
     directBtn.onclick = () => {
-      openPdfHrefInZotero(parsed.href);
-      closePdfPreviewPopup(hostWin);
+      openPdfHrefInZotero(currentParsed.href);
+      if (!isPinned) closePdfPreviewPopup(hostWin);
     };
     actions.append(retryBtn, directBtn);
     card.append(t, desc, actions);
     stage.append(card);
-    subtitleEl.textContent = 'PDF 第 ' + parsed.page + ' 页 · 渲染失败';
+    subtitleEl.textContent = 'PDF 第 ' + currentParsed.page + ' 页 · 渲染失败';
     footerMeta.textContent = 'Esc 关闭';
   }
 
@@ -1523,26 +1668,26 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
       currentMode = 'page';
       noticeText.textContent = res.fallbackReason || '未自动定位到该图的独立图框，已展示高清整页。';
       noticeBar.hidden = false;
+      if (!customResized) applyPlacement();
     } else {
       noticeBar.hidden = true;
     }
-    syncModeButtons();
+    syncModeButton();
 
     const modeDesc = res.mode === 'crop' ? '局部高清裁图' : '高清整页';
-    const totalDesc = res.totalPages ? (' / 共 ' + res.totalPages + ' 页') : '';
-    subtitleEl.textContent = 'PDF 第 ' + res.page + ' 页' + totalDesc + ' · ' + modeDesc;
+    const totalDesc = res.totalPages ? (' / ' + res.totalPages + ' 页') : '';
+    subtitleEl.textContent = '第 ' + res.page + ' 页' + totalDesc + ' · ' + modeDesc;
 
     const wrap = el('div', 'pg-pv-canvas-wrap');
     const img = el('img', 'pg-pv-img fit-mode');
     img.src = res.dataURI;
-    img.alt = (context?.title || 'PDF 预览') + ' · 第 ' + res.page + ' 页';
+    img.alt = (currentContext?.title || 'PDF 预览') + ' · 第 ' + res.page + ' 页';
     img.draggable = false;
 
     const updateMeta = () => {
       const wPx = img.naturalWidth || res.width || 0;
       const hPx = img.naturalHeight || res.height || 0;
-      const dims = wPx && hPx ? (wPx + ' × ' + hPx + ' · ') : '';
-      footerMeta.textContent = modeDesc + ' · ' + dims + 'Esc 关闭';
+      footerMeta.textContent = wPx && hPx ? (wPx + '×' + hPx + ' · 无批注') : '无私人批注';
     };
     img.onload = () => {
       updateMeta();
@@ -1554,7 +1699,7 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
       if (ev.button !== 0 || zoomPercent === null) return;
       ev.preventDefault();
       delete img.dataset.pgDragged;
-      dragState = {
+      imgDragState = {
         startX: ev.clientX,
         startY: ev.clientY,
         scrollLeft: stage.scrollLeft,
@@ -1569,11 +1714,7 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
         return;
       }
       ev.stopPropagation();
-      if (zoomPercent === null) {
-        zoomPercent = 150;
-      } else {
-        zoomPercent = null;
-      }
+      zoomPercent = zoomPercent === null ? 150 : null;
       applyZoom(img);
     });
 
@@ -1585,15 +1726,15 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
   async function loadPreview(mode) {
     const seq = ++requestSeq;
     currentMode = mode;
-    syncModeButtons();
+    syncModeButton();
     renderLoading();
     try {
       const res = await renderPdfPreview({
-        parsed,
-        context,
+        parsed: currentParsed,
+        context: currentContext,
         mode,
-        pdfHint,
-        recordHint,
+        pdfHint: currentPdfHint,
+        recordHint: currentRecordHint,
       });
       if (destroyed || seq !== requestSeq) return;
       renderSuccess(res);
@@ -1603,36 +1744,55 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
     }
   }
 
-  if (cropBtn) {
-    cropBtn.onclick = () => {
-      if (cropUnavailable || currentMode === 'crop') return;
-      zoomPercent = null;
-      loadPreview('crop');
-    };
-  }
-  if (pageBtn) {
-    pageBtn.onclick = () => {
-      if (currentMode === 'page') return;
-      zoomPercent = null;
-      loadPreview('page');
-    };
-  }
+  modeBtn.onclick = () => {
+    if (cropUnavailable || currentContext?.kind !== 'figure') return;
+    zoomPercent = null;
+    const nextMode = currentMode === 'crop' ? 'page' : 'crop';
+    currentMode = nextMode;
+    if (!customResized) applyPlacement();
+    loadPreview(nextMode);
+  };
+
+  pinBtn.onclick = () => {
+    isPinned = !isPinned;
+    syncPinState();
+  };
 
   zoomOutBtn.onclick = () => stepZoom(-25);
   zoomInBtn.onclick = () => stepZoom(25);
   zoomResetBtn.onclick = () => resetZoom();
 
   openPdfBtn.onclick = () => {
-    openPdfHrefInZotero(parsed.href);
-    closePdfPreviewPopup(hostWin);
+    openPdfHrefInZotero(currentParsed.href);
+    if (!isPinned) closePdfPreviewPopup(hostWin);
   };
   closeBtn.onclick = () => closePdfPreviewPopup(hostWin);
 
-  overlay.addEventListener('mousedown', ev => {
-    if (ev.target === overlay) {
-      ev.preventDefault();
-      closePdfPreviewPopup(hostWin);
-    }
+  // Header drag to move floating bubble
+  header.addEventListener('mousedown', ev => {
+    if (ev.button !== 0) return;
+    if (ev.target.closest?.('button')) return;
+    ev.preventDefault();
+    bubbleDragState = {
+      startX: ev.clientX,
+      startY: ev.clientY,
+      origLeft: parseFloat(bubble.style.left) || 12,
+      origTop: parseFloat(bubble.style.top) || 12,
+    };
+    header.classList.add('is-dragging');
+  });
+
+  // Bottom-right corner drag to resize floating bubble
+  resizeHandle.addEventListener('mousedown', ev => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    resizeState = {
+      startX: ev.clientX,
+      startY: ev.clientY,
+      origW: parseFloat(bubble.style.width) || bubble.offsetWidth || 480,
+      origH: parseFloat(bubble.style.height) || bubble.offsetHeight || 400,
+    };
   });
 
   stage.addEventListener('wheel', ev => {
@@ -1642,21 +1802,67 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
   }, { passive: false });
 
   const onMouseMove = ev => {
-    if (!dragState) return;
-    const dx = ev.clientX - dragState.startX;
-    const dy = ev.clientY - dragState.startY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-      const img = stage.querySelector('img.pg-pv-img');
-      if (img) img.dataset.pgDragged = '1';
+    if (bubbleDragState) {
+      customMoved = true;
+      arrow.setAttribute('data-side', 'none');
+      const vp = getHostViewport();
+      const bw = parseFloat(bubble.style.width) || bubble.offsetWidth || 460;
+      const bh = parseFloat(bubble.style.height) || bubble.offsetHeight || 380;
+      const nx = Math.max(8, Math.min(vp.w - bw - 8, bubbleDragState.origLeft + (ev.clientX - bubbleDragState.startX)));
+      const ny = Math.max(8, Math.min(vp.h - bh - 8, bubbleDragState.origTop + (ev.clientY - bubbleDragState.startY)));
+      bubble.style.left = Math.round(nx) + 'px';
+      bubble.style.top = Math.round(ny) + 'px';
+      return;
     }
-    stage.scrollLeft = dragState.scrollLeft - dx;
-    stage.scrollTop = dragState.scrollTop - dy;
+    if (resizeState) {
+      customResized = true;
+      arrow.setAttribute('data-side', 'none');
+      const vp = getHostViewport();
+      const curL = parseFloat(bubble.style.left) || 12;
+      const curT = parseFloat(bubble.style.top) || 12;
+      const maxW = Math.max(320, vp.w - curL - 10);
+      const maxH = Math.max(230, vp.h - curT - 10);
+      const nw = Math.max(320, Math.min(maxW, resizeState.origW + (ev.clientX - resizeState.startX)));
+      const nh = Math.max(230, Math.min(maxH, resizeState.origH + (ev.clientY - resizeState.startY)));
+      bubble.style.width = Math.round(nw) + 'px';
+      bubble.style.height = Math.round(nh) + 'px';
+      return;
+    }
+    if (imgDragState) {
+      const dx = ev.clientX - imgDragState.startX;
+      const dy = ev.clientY - imgDragState.startY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        const img = stage.querySelector('img.pg-pv-img');
+        if (img) img.dataset.pgDragged = '1';
+      }
+      stage.scrollLeft = imgDragState.scrollLeft - dx;
+      stage.scrollTop = imgDragState.scrollTop - dy;
+    }
   };
+
   const onMouseUp = () => {
-    if (!dragState) return;
-    dragState = null;
-    const img = stage.querySelector('img.pg-pv-img');
-    if (img) img.classList.remove('dragging');
+    if (bubbleDragState) {
+      bubbleDragState = null;
+      header.classList.remove('is-dragging');
+    }
+    if (resizeState) {
+      resizeState = null;
+    }
+    if (imgDragState) {
+      imgDragState = null;
+      const img = stage.querySelector('img.pg-pv-img');
+      if (img) img.classList.remove('dragging');
+    }
+  };
+
+  // Click outside closes bubble ONLY when not pinned
+  const onHostMouseDown = ev => {
+    if (destroyed || isPinned) return;
+    const t = ev.target;
+    if (t && bubble.contains(t)) return;
+    const link = t?.nodeType === 1 ? t.closest?.('a[href]') : t?.parentElement?.closest?.('a[href]');
+    if (link && P.isPreviewablePdfLink(String(link.getAttribute?.('href') || ''))) return;
+    closePdfPreviewPopup(hostWin);
   };
 
   const onKeyDown = ev => {
@@ -1665,7 +1871,11 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
       ev.preventDefault();
       ev.stopPropagation();
       closePdfPreviewPopup(hostWin);
-    } else if (ev.key === '+' || ev.key === '=') {
+      return;
+    }
+    // Only capture zoom hotkeys when focus is inside the bubble (never steal typing in pinned mode!)
+    if (!bubble.contains(hostDoc.activeElement)) return;
+    if (ev.key === '+' || ev.key === '=') {
       ev.preventDefault();
       stepZoom(25);
     } else if (ev.key === '-') {
@@ -1677,33 +1887,69 @@ function openPdfPreviewPopup({ hostWin, sourceDoc, parsed, context, pdfHint = nu
     }
   };
 
+  const onResize = () => {
+    if (!destroyed) applyPlacement();
+  };
+
   const onUnload = () => closePdfPreviewPopup(hostWin);
 
   hostWin.addEventListener('keydown', onKeyDown, true);
+  hostWin.addEventListener('mousedown', onHostMouseDown, true);
   hostWin.addEventListener('mousemove', onMouseMove, true);
   hostWin.addEventListener('mouseup', onMouseUp, true);
+  hostWin.addEventListener('resize', onResize);
   hostWin.addEventListener('unload', onUnload, { once: true });
 
   const mountParent = hostDoc.body || hostDoc.documentElement;
-  mountParent.appendChild(overlay);
+  mountParent.appendChild(bubble);
 
   const controller = {
-    overlay,
+    bubble,
+    isPinned: () => isPinned,
+    setPinned(val) {
+      isPinned = Boolean(val);
+      syncPinState();
+    },
+    updateTarget(next) {
+      if (destroyed) return;
+      currentParsed = next.parsed;
+      currentContext = next.context;
+      currentPdfHint = next.pdfHint || null;
+      currentRecordHint = next.recordHint || null;
+      currentAnchorRect = next.anchorRect || null;
+      cropUnavailable = false;
+      zoomPercent = null;
+      currentMode = currentContext?.preferredMode === 'crop' ? 'crop' : 'page';
+      bubble.setAttribute('data-pg-source', next.source || source);
+      bubble.setAttribute('data-theme', detectHostTheme(hostWin, next.sourceDoc || sourceDoc));
+      syncHeaderForTarget();
+      syncModeButton();
+      if (!isPinned && !customMoved) {
+        applyPlacement(currentAnchorRect);
+      } else if (!customResized) {
+        applyPlacement();
+      }
+      loadPreview(currentMode);
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;
       requestSeq++;
       try { hostWin.removeEventListener('keydown', onKeyDown, true); } catch {}
+      try { hostWin.removeEventListener('mousedown', onHostMouseDown, true); } catch {}
       try { hostWin.removeEventListener('mousemove', onMouseMove, true); } catch {}
       try { hostWin.removeEventListener('mouseup', onMouseUp, true); } catch {}
+      try { hostWin.removeEventListener('resize', onResize); } catch {}
       try { hostWin.removeEventListener('unload', onUnload); } catch {}
-      try { overlay.remove(); } catch {}
-      try { prevFocus?.focus?.(); } catch {}
+      try { bubble.remove(); } catch {}
     },
   };
   openPreviewPopups.set(hostWin, controller);
 
-  try { closeBtn.focus(); } catch {}
+  syncPinState();
+  syncHeaderForTarget();
+  syncModeButton();
+  applyPlacement(currentAnchorRect);
   loadPreview(currentMode);
   return controller;
 }
@@ -1720,11 +1966,13 @@ function openPdfPreviewFromLink(linkEl, opts = {}) {
   const sourceDoc = opts.sourceDoc || linkEl.ownerDocument || null;
   const hostWin = opts.hostWin || resolveHostWindow(sourceDoc);
   const context = P.extractLinkContext(linkEl, parsed.page);
+  const anchorRect = getAnchorRectInHost(linkEl, hostWin);
   return openPdfPreviewPopup({
     hostWin,
     sourceDoc,
     parsed,
     context,
+    anchorRect,
     pdfHint: opts.pdfHint || null,
     recordHint: opts.recordHint || null,
     source: opts.source || 'note-editor',

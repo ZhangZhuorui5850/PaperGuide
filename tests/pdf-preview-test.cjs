@@ -22,7 +22,8 @@ async function run() {
     assert.strictEqual(typeof sandbox.PG_PdfPreview.parseOpenPdfUrl, 'function');
     assert.strictEqual(typeof sandbox.PG_PdfPreview.detectAnchorContext, 'function');
     assert.strictEqual(typeof sandbox.PG_PdfPreview.createPreviewCache, 'function');
-    assert.ok(sandbox.PG_PdfPreview.PREVIEW_POPUP_CSS.includes('#pg-pdf-preview-overlay'));
+    assert.strictEqual(typeof sandbox.PG_PdfPreview.computeBubblePlacement, 'function');
+    assert.ok(sandbox.PG_PdfPreview.PREVIEW_POPUP_CSS.includes('#pg-pdf-preview-bubble'));
     console.log('  PASS: 1. VM sandbox & CommonJS loading');
   }
 
@@ -340,6 +341,58 @@ async function run() {
     console.log('  PASS: 6. classifyLinkClick (Scheme A)');
   }
 
+  // 6b. computeBubblePlacement (Scheme 3 anchored bubble positioning)
+  {
+    // Right sidebar scenario -> pops to LEFT of link with right-pointing arrow
+    const rightPane = P.computeBubblePlacement({
+      anchorRect: { left: 980, top: 260, right: 1060, bottom: 282, width: 80, height: 22 },
+      hostWidth: 1360,
+      hostHeight: 880,
+      bubbleWidth: 460,
+      bubbleHeight: 380,
+    });
+    assert.strictEqual(rightPane.placement, 'left');
+    assert.strictEqual(rightPane.arrowSide, 'right');
+    assert.ok(rightPane.left + rightPane.width <= 980, 'stays completely left of sidebar link');
+
+    // Center-top link -> pops below with top arrow
+    const below = P.computeBubblePlacement({
+      anchorRect: { left: 320, top: 140, right: 410, bottom: 162, width: 90, height: 22 },
+      hostWidth: 1100,
+      hostHeight: 800,
+      bubbleWidth: 460,
+      bubbleHeight: 360,
+    });
+    assert.strictEqual(below.placement, 'bottom');
+    assert.strictEqual(below.arrowSide, 'top');
+    assert.ok(below.top >= 162);
+
+    // Near-bottom link -> flips above with bottom arrow
+    const above = P.computeBubblePlacement({
+      anchorRect: { left: 320, top: 680, right: 410, bottom: 702, width: 90, height: 22 },
+      hostWidth: 1100,
+      hostHeight: 800,
+      bubbleWidth: 460,
+      bubbleHeight: 360,
+    });
+    assert.strictEqual(above.placement, 'top');
+    assert.strictEqual(above.arrowSide, 'bottom');
+    assert.ok(above.top + above.height <= 680);
+
+    // No anchor rect -> centered safely inside viewport
+    const centered = P.computeBubblePlacement({
+      anchorRect: null,
+      hostWidth: 800,
+      hostHeight: 600,
+      bubbleWidth: 460,
+      bubbleHeight: 380,
+    });
+    assert.strictEqual(centered.placement, 'center');
+    assert.strictEqual(centered.arrowSide, 'none');
+    assert.ok(centered.left >= 12 && centered.top >= 12);
+    console.log('  PASS: 6b. computeBubblePlacement (right-pane left pop, top/bottom flip, clamping)');
+  }
+
   // 7. End-to-end bootstrap.js VM integration test (rendering, annotationMode=0, error fallback, editor intercept & teardown)
   {
     const renderCalls = [];
@@ -367,6 +420,11 @@ async function run() {
           add(c) { this._set.add(c); },
           remove(c) { this._set.delete(c); },
           contains(c) { return this._set.has(c); },
+          toggle(c, force) {
+            const on = force === undefined ? !this._set.has(c) : Boolean(force);
+            if (on) this._set.add(c); else this._set.delete(c);
+            return on;
+          },
         },
         get id() { return attrs.get('id') || ''; },
         set id(v) { attrs.set('id', String(v)); },
@@ -422,6 +480,7 @@ async function run() {
           };
           walk(el);
           if (sel === 'img.pg-pv-img') return all.find(c => c.tagName === 'IMG' && c.className.includes('pg-pv-img')) || null;
+          if (sel === '.pg-pv-btn-pin') return all.find(c => c.className.includes('pg-pv-btn-pin')) || null;
           if (sel === 'code') return all.find(c => c.tagName === 'CODE') || null;
           if (sel === 'strong') return all.find(c => c.tagName === 'STRONG') || null;
           if (sel === ':scope > p') return children.find(c => c.tagName === 'P') || null;
@@ -763,7 +822,7 @@ async function run() {
       stopPropagation: () => {},
     });
     assert.strictEqual(plainPrevented, false, 'plain user note link is NEVER intercepted');
-    assert.strictEqual(hostDoc.getElementById('pg-pdf-preview-overlay'), null);
+    assert.strictEqual(hostDoc.getElementById('pg-pdf-preview-bubble'), null);
 
     // PaperGuide note: frontmatter link without ?page= must NOT be intercepted
     let frontPrevented = false;
@@ -796,9 +855,9 @@ async function run() {
     });
     assert.strictEqual(cmdPrevented, true);
     assert.strictEqual(openedUris.at(-1), 'zotero://open-pdf/library/items/PDFKEY01?page=5');
-    assert.strictEqual(hostDoc.getElementById('pg-pdf-preview-overlay'), null);
+    assert.strictEqual(hostDoc.getElementById('pg-pdf-preview-bubble'), null);
 
-    // PaperGuide note: plain left click opens preview popup on hostWin
+    // PaperGuide note: plain left click opens floating bubble on hostWin
     let leftPrevented = false;
     pgNote.doc.dispatchDocEvent('mousedown', true, {
       button: 0,
@@ -817,9 +876,40 @@ async function run() {
       preventDefault: () => {},
       stopPropagation: () => {},
     });
-    const overlay = hostDoc.getElementById('pg-pdf-preview-overlay');
-    assert.ok(overlay, 'preview popup overlay mounted on top-level host window');
-    assert.strictEqual(overlay.getAttribute('data-pg-source'), 'note-editor');
+    const bubble = hostDoc.getElementById('pg-pdf-preview-bubble');
+    assert.ok(bubble, 'floating preview bubble mounted on top-level host window');
+    assert.strictEqual(bubble.getAttribute('data-pg-source'), 'note-editor');
+    assert.strictEqual(bubble.getAttribute('aria-modal'), 'false');
+
+    // Clicking outside inside note closes unpinned bubble
+    pgNote.doc.dispatchDocEvent('mousedown', true, {
+      button: 0,
+      target: pgNote.editor,
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+    assert.strictEqual(hostDoc.getElementById('pg-pdf-preview-bubble'), null, 'unpinned bubble closes on outside note click');
+
+    // Reopen and pin -> clicking note body keeps bubble open
+    pgNote.doc.dispatchDocEvent('click', true, {
+      button: 0,
+      target: pgNote.pageLink,
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+    const pinnedBubble = hostDoc.getElementById('pg-pdf-preview-bubble');
+    assert.ok(pinnedBubble, 'bubble reopened');
+    const pinBtn = pinnedBubble.querySelector('.pg-pv-btn-pin');
+    assert.ok(pinBtn, 'pin button exists');
+    pinBtn.onclick();
+    assert.strictEqual(pinBtn.getAttribute('aria-pressed'), 'true', 'pin button toggled on');
+    pgNote.doc.dispatchDocEvent('mousedown', true, {
+      button: 0,
+      target: pgNote.editor,
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+    assert.ok(hostDoc.getElementById('pg-pdf-preview-bubble'), 'pinned bubble stays open on outside note click');
 
     // Disabling PG-010 note styling removes data-pg-note & style, yet PG-011 preview stays active
     sandbox.closePdfPreviewPopup(hostWin);
@@ -832,16 +922,16 @@ async function run() {
       preventDefault: () => {},
       stopPropagation: () => {},
     });
-    assert.ok(hostDoc.getElementById('pg-pdf-preview-overlay'), 'preview popup still works when note styling is toggled OFF');
+    assert.ok(hostDoc.getElementById('pg-pdf-preview-bubble'), 'floating bubble still works when note styling is toggled OFF');
 
-    // Teardown cleanly removes overlay, style, listeners, and clears LRU cache
+    // Teardown cleanly removes bubble, style, listeners, and clears LRU cache
     sandbox.teardownNoteEditorStyles();
-    assert.strictEqual(hostDoc.getElementById('pg-pdf-preview-overlay'), null, 'overlay removed on teardown');
+    assert.strictEqual(hostDoc.getElementById('pg-pdf-preview-bubble'), null, 'bubble removed on teardown');
     assert.strictEqual(hostDoc.getElementById('pg-pdf-preview-style'), null, 'popup style removed on teardown');
     assert.strictEqual(pgNote.doc.listenerCount('mousedown', true), 0, 'mousedown listener removed');
     assert.strictEqual(pgNote.doc.listenerCount('click', true), 0, 'click listener removed');
     assert.strictEqual(sandbox.getPdfPreviewCache().stats().size, 0, 'LRU cache cleared on teardown');
-    console.log('  PASS: 7. bootstrap.js VM integration (annotationMode=0, crop/page, fallback, Scheme A, zero-collateral, teardown)');
+    console.log('  PASS: 7. bootstrap.js VM integration (annotationMode=0, crop/page, fallback, Scheme 3 pin/outside-close, zero-collateral, teardown)');
   }
 
   console.log('All PG-011 pdf-preview tests PASSED!');
