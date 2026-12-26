@@ -1,5 +1,24 @@
 # 版本记录
 
+## 0.3.19 · 2026-12-26（PG-009 本地版，未公开发布）
+
+完成 [PG-009](docs/PG-009-note-typography-and-ui-redesign.md) 生成笔记本身与阅读界面的双端协同出版级重塑，不改动模型逻辑、缓存格式、提示词、隐私边界或 Zotero 笔记 schema v9 兼容（旧缓存点「离线重排」0 联网即生效）：
+
+### 用户可见变化
+- **Zotero 10 笔记原生出版级排版重塑（`src/lib/render.js`）**：严格针对 Zotero 10 ProseMirror 真实 Schema 重写输出 HTML，彻底淘汰在 Zotero 中会退化为紧贴字边荧光涂抹的标题底色（`#eef9fd` / `#e9e1f7` / `#66cdaa` / `#afeeee` / `#87cefa`）、草绿单列元数据表与 20 余种视觉噪音 Emoji；升级为纯净论文主标题 + 2 列瑞士元数据表（利用 Zotero 原生 `data-colwidth="76"` 固定标签列宽）+ 独立 `<blockquote>` 摘要引言卡 + 亮暗双模式 WCAG 平衡语义色板 + 原生圆角 `<code>` 类型胶囊 + 嵌套 `<ul>` 结构化图表/公式/逐图要点（终结 `<br />` 文字墙）+ 双列词典术语表（`data-colwidth="180"`）+ 沉静石板灰斜体手写批注区。
+- **PaperGuide 阅读窗口奖项级交互升级（`src/window.xhtml`、`src/bootstrap.js`）**：新增顶部 2px 实时滚动阅读进度细线与滚动顶栏阴影、宽屏（`>= 1120px`）右侧悬浮章节大纲轨道（Sticky Outline Rail，随滚动同步激活、点击平滑跳转与焦点光晕）、扉页 `PAPER MONOGRAPH / SURVEY BRIEF` 眉标、编号延伸发丝线章节头、独立展板卡片化的重点图表与公式、竖线节点化的推荐阅读路线时间轴、暖琥珀局限提示框、虚线稿纸感手写工作区、逐图折叠面板条目计数，以及设置页宽屏像素级瑞士垂直对齐。
+
+### 兼容性与验证范围
+- **设置与缓存兼容**：100% 兼容旧版 `settings.json`、`index.json`、`history.json` 与全部已有缓存，无需迁移提示词。
+- **已验证（离线自动化 + 3 轮双端视觉自审 + 隔离 Zotero 10 模拟实测，0 外部 API 请求）**：
+  - 完成 3 轮双端可视化逐帧自审（Zotero 10 ProseMirror 亮色/深色/400px 窄侧栏 + PaperGuide 宽屏顶/中/底/手写区/640px 窄窗/宽屏设置/任务确认与队列）。
+  - `make build` 全套离线回归通过（Node 24 全套单测含 PG-009 排版契约守护、20 场景 `workflow-test.cjs`、8 项 `update-manifest-test.py`、`window.xhtml` XML 校验与 17 文件逐字节打包校验）。
+  - 隔离 Zotero 10 真机全流程通过（`done`：`anchors [5,7,3,[5,6],5,10,15,null]`、`editor math=4 image=900x415`、`pg002-preview-katex ok count=9 display=2 size=97x21 btnBg=rgb(255, 255, 255)`、`pg005-nonmodal-confirm ok httpCalls=1`）。
+- **安装包摘要、日常库状态与回滚路径**：
+  - `dist/PaperGuide-0.3.19-dev.xpi` SHA-256：`645c5f18b3f30195c6630a5e203f2c73d59079630f23abd57430127c203ebb89`。
+  - **已安装并启用至本机日常 Zotero 10**（`0.3.19`，`active: true`，8 份用户 JSON 文件哈希零变动）。
+  - 旧版 `0.3.18` XPI、`extensions.json` 与 `addonStartup.json.lz4` 已备份至 `.local/backup-0.3.18-pre-0.3.19/`，随时可安全回滚。
+
 ## 0.3.18 · 2026-12-26（PG-008 本地版，未公开发布）
 
 完成 [PG-008](docs/PG-008-editorial-ui-polish.md) 阅读窗口与前端排版视觉重塑（Editorial Scholar Atelier 风格），不改动模型逻辑、缓存格式、隐私边界或 Zotero 笔记 schema v9 结构：

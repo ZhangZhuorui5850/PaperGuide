@@ -3495,8 +3495,161 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     if ($('save')) $('save').disabled = locked || !savable || !item;
   };
 
+  let tocHeadings = [];
+  let tocButtons = [];
+  let scrollRaf = 0;
+
+  function syncReadingChrome() {
+    if (w.closed) return;
+    const scroller = $('main');
+    const hdr = d.querySelector('header');
+    const prog = $('readProgress');
+    if (!scroller) return;
+    const top = scroller.scrollTop || 0;
+    if (hdr) hdr.classList.toggle('is-scrolled', top > 8);
+    if (prog) {
+      if (inSettings || !item) {
+        prog.style.transform = 'scaleX(0)';
+        prog.style.opacity = '0';
+      } else {
+        const max = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+        const ratio = Math.min(1, Math.max(0, top / max));
+        prog.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+        prog.style.opacity = top > 4 ? '1' : '0';
+      }
+    }
+    if (!inSettings && tocHeadings.length && tocButtons.length) {
+      const baseTop = scroller.getBoundingClientRect().top + 96;
+      let activeIdx = 0;
+      for (let i = 0; i < tocHeadings.length; i++) {
+        if (tocHeadings[i].getBoundingClientRect().top <= baseTop) activeIdx = i;
+        else break;
+      }
+      for (let i = 0; i < tocButtons.length; i++) {
+        if (i === activeIdx) tocButtons[i].setAttribute('aria-current', 'location');
+        else tocButtons[i].removeAttribute('aria-current');
+      }
+    }
+  }
+
+  function enhancePreviewEditorialDOM(reviewMode, hasAI) {
+    const container = $('preview');
+    if (!container) return;
+
+    // 1. Add subtle editorial masthead kicker before h1 (preview DOM only)
+    const h1 = container.querySelector(':scope > h1');
+    if (h1) {
+      const kicker = d.createElementNS(XHTML_NS, 'div');
+      kicker.className = 'pg-kicker';
+      const pill = d.createElementNS(XHTML_NS, 'span');
+      pill.className = 'pg-kicker-badge';
+      pill.textContent = reviewMode ? 'SURVEY BRIEF' : 'PAPER MONOGRAPH';
+      const meta = d.createElementNS(XHTML_NS, 'span');
+      meta.className = 'pg-kicker-meta';
+      meta.textContent = hasAI ? 'AI 辅助导读 · 原文锚点核验' : '本地结构化文献卡片';
+      kicker.append(pill, meta);
+      container.insertBefore(kicker, h1);
+    }
+
+    // 2. Semantic decorators on frontmatter, abstract, exhibits, timelines, tables, handwritten sections
+    const firstTable = container.querySelector(':scope > table');
+    if (firstTable) {
+      firstTable.classList.add('pg-frontmatter');
+      const nextEl = firstTable.nextElementSibling;
+      if (nextEl && nextEl.tagName.toLowerCase() === 'blockquote') {
+        nextEl.classList.add('pg-abstract-card');
+      }
+    }
+
+    let inHandSection = false;
+    let h2Index = 0;
+    for (const el of Array.from(container.children)) {
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'h2') {
+        h2Index++;
+        const titleText = (el.textContent || '').trim();
+        el.dataset.pgSectionIndex = String(h2Index).padStart(2, '0');
+        if (/^(研究核心|综述核心|研究内容|技术路线与原始证据|个人总结)$/.test(titleText)) {
+          inHandSection = true;
+          el.classList.add('pg-hand-h2');
+        } else {
+          inHandSection = false;
+        }
+        if (titleText === 'AI 阅读导引') el.classList.add('pg-h2-ai');
+        else if (titleText === '摘要原文') el.classList.add('pg-h2-raw');
+        else if (/^(研究核心|综述核心)$/.test(titleText)) el.classList.add('pg-h2-core');
+        else if (/^(研究内容|技术路线与原始证据)$/.test(titleText)) el.classList.add('pg-h2-content');
+        else if (titleText === '个人总结') el.classList.add('pg-h2-summary');
+      } else if (tag === 'h3') {
+        const titleText = (el.textContent || '').trim();
+        if (inHandSection) {
+          el.classList.add('pg-hand-h3');
+          const promptP = el.nextElementSibling;
+          if (promptP && promptP.tagName.toLowerCase() === 'p') {
+            promptP.classList.add('pg-hand-prompt');
+          }
+        }
+        const sibling = el.nextElementSibling;
+        if (sibling) {
+          const sibTag = sibling.tagName.toLowerCase();
+          if (sibTag === 'ol' && /^(重点图表与公式|逐图解读|补充证据)$/.test(titleText)) {
+            sibling.classList.add('pg-exhibits');
+          } else if (sibTag === 'ol' && /^(推荐阅读路线|代表性文献线索)$/.test(titleText)) {
+            sibling.classList.add('pg-timeline');
+          } else if (sibTag === 'table' && titleText === '关键术语与前置知识') {
+            sibling.classList.add('pg-terms-table');
+          } else if (sibTag === 'table') {
+            sibling.classList.add('pg-struct-table');
+          } else if (sibTag === 'ul' && titleText === '图注定位（未单列解读）') {
+            sibling.classList.add('pg-fig-index');
+          } else if ((sibTag === 'ul' || sibTag === 'p') && /^(局限与边界条件|争议与研究空白)$/.test(titleText)) {
+            sibling.classList.add('pg-limits-box');
+          }
+        }
+      } else if (tag === 'blockquote' && inHandSection) {
+        el.classList.add('pg-hand-tip');
+      }
+    }
+
+    // 3. Build sticky reading outline (TOC rail)
+    const tocRail = $('tocRail');
+    const tocList = $('tocList');
+    tocHeadings = [];
+    tocButtons = [];
+    if (tocList) tocList.replaceChildren();
+    const headings = Array.from(container.querySelectorAll(':scope > h2, :scope > h3'));
+    if (tocRail && tocList && headings.length >= 2) {
+      headings.forEach((hd, idx) => {
+        const txt = (hd.textContent || '').trim();
+        if (!txt) return;
+        const secId = 'pg-sec-' + idx;
+        hd.id = secId;
+        const btn = d.createElementNS(XHTML_NS, 'button');
+        btn.type = 'button';
+        btn.className = hd.tagName.toLowerCase() === 'h2' ? 'toc-item toc-h2' : 'toc-item toc-h3';
+        btn.textContent = txt;
+        btn.title = txt;
+        btn.onclick = () => {
+          hd.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          hd.classList.remove('pg-anchor-pulse');
+          void hd.offsetWidth;
+          hd.classList.add('pg-anchor-pulse');
+          setTimeout(() => hd.classList.remove('pg-anchor-pulse'), 850);
+        };
+        tocList.appendChild(btn);
+        tocHeadings.push(hd);
+        tocButtons.push(btn);
+      });
+      tocRail.hidden = tocButtons.length < 2;
+    } else if (tocRail) {
+      tocRail.hidden = true;
+    }
+    syncReadingChrome();
+  }
+
   const setMode = prefs => {
     inSettings = Boolean(prefs);
+    d.body?.classList?.toggle('mode-settings', inSettings);
     $('notes').hidden = inSettings;
     $('actions').hidden = inSettings || !item;
     $('rules').hidden = !inSettings;
@@ -3512,6 +3665,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       else $('settings').removeAttribute('aria-current');
     }
     $('main').scrollTop = 0;
+    syncReadingChrome();
   };
 
   const getPromptVersionFromText = text => {
@@ -3611,22 +3765,33 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     const doc = new DOMParser().parseFromString('<!doctype html><body>' + text, 'text/html');
     $('preview').replaceChildren(...Array.from(doc.body.childNodes, n => d.importNode(n, true)));
     // Collapse only the live preview. Zotero saves the complete, flat note.
-    for (const marker of $('preview').querySelectorAll('strong')) {
+    for (const marker of Array.from($('preview').querySelectorAll('strong'))) {
       if (marker.textContent !== '面板与原文详解') continue;
       const li = marker.closest('li');
       if (!li) continue;
+      const markerP = marker.parentElement && marker.parentElement.tagName.toLowerCase() === 'p' &&
+        marker.parentElement.parentElement === li ? marker.parentElement : null;
       const range = d.createRange();
-      range.setStartAfter(marker);
-      range.setEnd(li,li.childNodes.length);
-      const details = d.createElementNS('http://www.w3.org/1999/xhtml','details');
-      const summary = d.createElementNS('http://www.w3.org/1999/xhtml','summary');
-      summary.textContent = '面板与原文详解';
+      if (markerP) {
+        range.setStartAfter(markerP);
+      } else {
+        range.setStartAfter(marker);
+      }
+      range.setEnd(li, li.childNodes.length);
+      const extracted = range.extractContents();
+      const itemCount = extracted.querySelectorAll ? extracted.querySelectorAll('li').length : 0;
+      const details = d.createElementNS(XHTML_NS, 'details');
+      const summary = d.createElementNS(XHTML_NS, 'summary');
+      summary.textContent = itemCount > 0 ? ('面板与原文详解 · ' + itemCount + ' 项') : '面板与原文详解';
       summary.style.cursor = 'pointer';
-      details.append(summary,range.extractContents());
-      marker.remove();
+      details.append(summary, extracted);
+      if (markerP) markerP.remove();
+      else marker.remove();
       li.appendChild(details);
     }
+    enhancePreviewEditorialDOM(isReview(), Boolean(r && r.result && !r.result.translationOnly));
     $('main').scrollTop = 0;
+    syncReadingChrome();
     record = r;
     showFigures(r,cfg);
     html = text;
@@ -4332,6 +4497,16 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     if (/^zotero:\/\/(open-pdf|select)\//.test(href)) Zotero.getMainWindow().ZoteroPane.loadURI(href);
     else if (/^https?:\/\//i.test(href)) Zotero.launchURL(href);
   });
+
+  if ($('main')) {
+    $('main').addEventListener('scroll', () => {
+      if (scrollRaf) return;
+      scrollRaf = w.requestAnimationFrame(() => {
+        scrollRaf = 0;
+        syncReadingChrome();
+      });
+    }, { passive: true });
+  }
 
   $('back').hidden = !item;
   $('back').onclick = () => {

@@ -1,6 +1,8 @@
 # 阶段目标与验收清单
 
-[PG-008 前端排版重塑](docs/PG-008-editorial-ui-polish.md) · 0.3.18 已完成多轮视觉自审、隔离 Zotero 10 全流程实测并安装启用至日常 Zotero（本地交付，未公开发布）。
+[PG-009 生成笔记出版级排版与阅读界面重塑](docs/PG-009-note-typography-and-ui-redesign.md) · 0.3.19 已完成双端 3 轮视觉自审（Zotero 10 ProseMirror 亮/暗/窄侧栏 + PaperGuide 阅读窗宽/窄/设置/任务）、隔离 Zotero 10 全流程实测并安全安装启用至日常 Zotero（本地交付，未公开发布）。
+
+[PG-008 前端排版重塑](docs/PG-008-editorial-ui-polish.md) · 0.3.18 已完成阅读窗口初版重塑并由 PG-009 进一步升级。
 
 [PG-007 项目图标](docs/PG-007-icon.md) · 0.3.5 已安装并启用，日常 Zotero 的条目右键菜单图标与子菜单已实测。
 

@@ -40,9 +40,9 @@
   }
 
   const EVIDENCE_BADGES = {
-    '作者主张': '<span style="display:inline-block;background-color:#f5f0e6;color:#6e5220;padding:0 5px;border-radius:3px;font-size:12px;">〔作者主张〕</span>',
-    '实验观测': '<span style="display:inline-block;background-color:#e6f4ee;color:#1b5e43;padding:0 5px;border-radius:3px;font-size:12px;">〔实验观测〕</span>',
-    'AI推断': '<span style="display:inline-block;background-color:#efeaf8;color:#513975;padding:0 5px;border-radius:3px;font-size:12px;">〔AI 推断〕</span>'
+    '作者主张': '<span style="background-color:rgba(217,145,26,0.18);color:#b06d0c;">〔作者主张〕</span>',
+    '实验观测': '<span style="background-color:rgba(25,135,84,0.18);color:#1f8a5b;">〔实验观测〕</span>',
+    'AI推断': '<span style="background-color:rgba(115,85,200,0.18);color:#7055c8;">〔AI 推断〕</span>'
   };
 
   function resolveEvidenceBadge(label) {
@@ -260,62 +260,62 @@
   }
 
   const hands = [
-    '<h2 style="color:#103f35; background-color:#66cdaa;">📜 研究核心</h2><hr />\n' +
-    '<blockquote>初读先写一句话，再决定是否展开。</blockquote>\n' +
-    '<h3>📌 一句话总结</h3><p><span style="color:#596b72;">谁用什么办法，解决了什么问题？</span></p>\n' +
-    '<h3>🎯 研究问题</h3><p><span style="color:#596b72;">已有方法卡在哪里？</span></p>\n' +
-    '<h3>💡 创新点</h3><p><span style="color:#596b72;">最重要的改变是什么？</span></p>\n' +
-    '<h3>🧩 不足</h3><p><span style="color:#596b72;">哪项假设限制了结论？</span></p>\n' +
-    '<h3>🔖 阅读决策</h3><p><span style="color:#596b72;">是否精读？下次从哪一页继续？</span></p>\n' +
-    '<h2 style="color:#125452; background-color:#afeeee;">🔬 研究内容</h2><hr />\n' +
-    '<blockquote>把关键图表或标注拖到对应结论旁，保留原文位置。</blockquote>\n' +
-    '<h3>⚙️ 方法</h3><p><span style="color:#596b72;">输入 → 核心机制 → 输出</span></p>\n' +
-    '<h3>📐 关键公式</h3><p><span style="color:#596b72;">公式号、变量含义、成立条件</span></p>\n' +
-    '<h3>💧 数据</h3><p><span style="color:#596b72;">来源、划分与实验工况</span></p>\n' +
-    '<h3>🧪 实验</h3><p><span style="color:#596b72;">基线、控制变量与评价指标</span></p>\n' +
-    '<h3>📊 证据</h3><p><span style="color:#596b72;">图表编号、关键数值和对照差异</span></p>\n' +
-    '<h3>📜 结论</h3><p><span style="color:#596b72;">数据支持到哪一步？</span></p>\n' +
-    '<h2 style="color:#004d99; background-color:#87cefa;">🤔 个人总结</h2><hr />\n' +
-    '<h3>🙋 重点记录</h3><p><span style="color:#596b72;">我会引用或复用什么？</span></p>\n' +
-    '<h3>📌 待解决</h3><p><span style="color:#596b72;">还有哪一点不信服？</span></p>\n' +
-    '<h3>💭 思考启发</h3><p><span style="color:#596b72;">迁移到我的课题，需要改变哪些条件？</span></p>\n' +
-    '<h3>➡️ 下一步</h3><p><span style="color:#596b72;">要看的文献或要做的实验</span></p>\n',
+    '<h2 style="color:#1f8a5b;">研究核心</h2><hr />\n' +
+    '<blockquote><p>初读先写一句话，再决定是否展开。</p></blockquote>\n' +
+    '<h3>一句话总结</h3><p><em><span style="color:#6b788e;">谁用什么办法，解决了什么问题？</span></em></p>\n' +
+    '<h3>研究问题</h3><p><em><span style="color:#6b788e;">已有方法卡在哪里？</span></em></p>\n' +
+    '<h3>创新点</h3><p><em><span style="color:#6b788e;">最重要的改变是什么？</span></em></p>\n' +
+    '<h3>不足</h3><p><em><span style="color:#6b788e;">哪项假设限制了结论？</span></em></p>\n' +
+    '<h3>阅读决策</h3><p><em><span style="color:#6b788e;">是否精读？下次从哪一页继续？</span></em></p>\n' +
+    '<h2 style="color:#148299;">研究内容</h2><hr />\n' +
+    '<blockquote><p>把关键图表或标注拖到对应结论旁，保留原文位置。</p></blockquote>\n' +
+    '<h3>方法</h3><p><em><span style="color:#6b788e;">输入 → 核心机制 → 输出</span></em></p>\n' +
+    '<h3>关键公式</h3><p><em><span style="color:#6b788e;">公式号、变量含义、成立条件</span></em></p>\n' +
+    '<h3>数据</h3><p><em><span style="color:#6b788e;">来源、划分与实验工况</span></em></p>\n' +
+    '<h3>实验</h3><p><em><span style="color:#6b788e;">基线、控制变量与评价指标</span></em></p>\n' +
+    '<h3>证据</h3><p><em><span style="color:#6b788e;">图表编号、关键数值和对照差异</span></em></p>\n' +
+    '<h3>结论</h3><p><em><span style="color:#6b788e;">数据支持到哪一步？</span></em></p>\n' +
+    '<h2 style="color:#6356c7;">个人总结</h2><hr />\n' +
+    '<h3>重点记录</h3><p><em><span style="color:#6b788e;">我会引用或复用什么？</span></em></p>\n' +
+    '<h3>待解决</h3><p><em><span style="color:#6b788e;">还有哪一点不信服？</span></em></p>\n' +
+    '<h3>思考启发</h3><p><em><span style="color:#6b788e;">迁移到我的课题，需要改变哪些条件？</span></em></p>\n' +
+    '<h3>下一步</h3><p><em><span style="color:#6b788e;">要看的文献或要做的实验</span></em></p>\n',
 
-    '<h2 style="color:#103f35; background-color:#66cdaa;">📜 综述核心</h2><hr />\n' +
-    '<blockquote>先看范围、分类图和结论，再决定追哪条线索。</blockquote>\n' +
-    '<h3>📌 一句话定位</h3><p><span style="color:#596b72;">这篇综述回答什么问题？</span></p>\n' +
-    '<h3>🔍 覆盖范围</h3><p><span style="color:#596b72;">研究对象、时间范围与纳入标准</span></p>\n' +
-    '<h3>🗂 分类依据</h3><p><span style="color:#596b72;">用什么维度划分路线？哪些工作跨类？</span></p>\n' +
-    '<h2 style="color:#125452; background-color:#afeeee;">🔬 技术路线与原始证据</h2><hr />\n' +
-    '<blockquote>每条路线记一篇代表作。涉及性能数字时，回到原论文核对。</blockquote>\n' +
-    '<h3>① 路线与代表作</h3><p><span style="color:#596b72;">核心假设、适用场景、原文链接</span></p>\n' +
-    '<h3>② 路线与代表作</h3><p><span style="color:#596b72;">在哪些条件下更有优势？</span></p>\n' +
-    '<h3>📊 横向对比</h3><p><span style="color:#596b72;">哪些指标可比？哪些结论相互冲突？</span></p>\n' +
-    '<h3>🧩 研究空白</h3><p><span style="color:#596b72;">作者指出的局限与我发现的遗漏</span></p>\n' +
-    '<h2 style="color:#004d99; background-color:#87cefa;">🤔 个人总结</h2><hr />\n' +
-    '<h3>🧭 我的选题</h3><p><span style="color:#596b72;">值得采用的分类或研究路线</span></p>\n' +
-    '<h3>📚 追读清单</h3><p><span style="color:#596b72;">原始论文、理由、要核对的图表</span></p>\n' +
-    '<h3>➡️ 下一步</h3><p><span style="color:#596b72;">最值得先验证的一个问题</span></p>\n'
+    '<h2 style="color:#1f8a5b;">综述核心</h2><hr />\n' +
+    '<blockquote><p>先看范围、分类图和结论，再决定追哪条线索。</p></blockquote>\n' +
+    '<h3>一句话定位</h3><p><em><span style="color:#6b788e;">这篇综述回答什么问题？</span></em></p>\n' +
+    '<h3>覆盖范围</h3><p><em><span style="color:#6b788e;">研究对象、时间范围与纳入标准</span></em></p>\n' +
+    '<h3>分类依据</h3><p><em><span style="color:#6b788e;">用什么维度划分路线？哪些工作跨类？</span></em></p>\n' +
+    '<h2 style="color:#148299;">技术路线与原始证据</h2><hr />\n' +
+    '<blockquote><p>每条路线记一篇代表作。涉及性能数字时，回到原论文核对。</p></blockquote>\n' +
+    '<h3>① 路线与代表作</h3><p><em><span style="color:#6b788e;">核心假设、适用场景、原文链接</span></em></p>\n' +
+    '<h3>② 路线与代表作</h3><p><em><span style="color:#6b788e;">在哪些条件下更有优势？</span></em></p>\n' +
+    '<h3>横向对比</h3><p><em><span style="color:#6b788e;">哪些指标可比？哪些结论相互冲突？</span></em></p>\n' +
+    '<h3>研究空白</h3><p><em><span style="color:#6b788e;">作者指出的局限与我发现的遗漏</span></em></p>\n' +
+    '<h2 style="color:#6356c7;">个人总结</h2><hr />\n' +
+    '<h3>我的选题</h3><p><em><span style="color:#6b788e;">值得采用的分类或研究路线</span></em></p>\n' +
+    '<h3>追读清单</h3><p><em><span style="color:#6b788e;">原始论文、理由、要核对的图表</span></em></p>\n' +
+    '<h3>下一步</h3><p><em><span style="color:#6b788e;">最值得先验证的一个问题</span></em></p>\n'
   ];
 
   const compactHands = [
-    '<h2 style="color:#103f35;background-color:#e6f4ee;">📜 研究核心</h2><hr />\n' +
-    '<h3>📌 一句话定位与问题</h3><p><span style="color:#596b72;">谁用什么方法，解决了哪一关键瓶颈？</span></p>\n' +
-    '<h3>💡 创新、局限与阅读决策</h3><p><span style="color:#596b72;">最值得记住的改变、关键前提假设，以及是否精读。</span></p>\n' +
-    '<h2 style="color:#125452;background-color:#e8f4f5;">🔬 研究内容</h2><hr />\n' +
-    '<h3>⚙️ 核心方法与关键公式</h3><p><span style="color:#596b72;">输入 → 机制/公式编号 → 输出与成立条件。</span></p>\n' +
-    '<h3>📊 关键实验与证据摘录</h3><p><span style="color:#596b72;">拖入或记录关键图表、对照基线与反例边界。</span></p>\n' +
-    '<h2 style="color:#004d99;background-color:#e8f2fc;">🤔 个人总结</h2><hr />\n' +
-    '<h3>💭 启发与疑问</h3><p><span style="color:#596b72;">可复用的思路、尚未信服之处或迁移条件。</span></p>\n' +
-    '<h3>➡️ 下一步</h3><p><span style="color:#596b72;">待追读的参考文献或待验证的实验。</span></p>\n',
+    '<h2 style="color:#1f8a5b;">研究核心</h2><hr />\n' +
+    '<h3>一句话定位与问题</h3><p><em><span style="color:#6b788e;">谁用什么方法，解决了哪一关键瓶颈？</span></em></p>\n' +
+    '<h3>创新、局限与阅读决策</h3><p><em><span style="color:#6b788e;">最值得记住的改变、关键前提假设，以及是否精读。</span></em></p>\n' +
+    '<h2 style="color:#148299;">研究内容</h2><hr />\n' +
+    '<h3>核心方法与关键公式</h3><p><em><span style="color:#6b788e;">输入 → 机制/公式编号 → 输出与成立条件。</span></em></p>\n' +
+    '<h3>关键实验与证据摘录</h3><p><em><span style="color:#6b788e;">拖入或记录关键图表、对照基线与反例边界。</span></em></p>\n' +
+    '<h2 style="color:#6356c7;">个人总结</h2><hr />\n' +
+    '<h3>启发与疑问</h3><p><em><span style="color:#6b788e;">可复用的思路、尚未信服之处或迁移条件。</span></em></p>\n' +
+    '<h3>下一步</h3><p><em><span style="color:#6b788e;">待追读的参考文献或待验证的实验。</span></em></p>\n',
 
-    '<h2 style="color:#103f35;background-color:#e6f4ee;">📜 综述核心</h2><hr />\n' +
-    '<h3>📌 定位、范围与分类维度</h3><p><span style="color:#596b72;">回答什么问题？覆盖范围与作者的分类依据是什么？</span></p>\n' +
-    '<h2 style="color:#125452;background-color:#e8f4f5;">🔬 技术路线与原始证据</h2><hr />\n' +
-    '<h3>🗂 主流路线与横向对比</h3><p><span style="color:#596b72;">代表作、核心假设、可比指标与结论冲突（关键数字回原文核对）。</span></p>\n' +
-    '<h3>🧩 研究空白</h3><p><span style="color:#596b72;">作者指出的局限与自己发现的遗漏。</span></p>\n' +
-    '<h2 style="color:#004d99;background-color:#e8f2fc;">🤔 个人总结</h2><hr />\n' +
-    '<h3>📚 追读清单与下一步</h3><p><span style="color:#596b72;">值得采用的路线、必读原始论文与优先验证的问题。</span></p>\n'
+    '<h2 style="color:#1f8a5b;">综述核心</h2><hr />\n' +
+    '<h3>定位、范围与分类维度</h3><p><em><span style="color:#6b788e;">回答什么问题？覆盖范围与作者的分类依据是什么？</span></em></p>\n' +
+    '<h2 style="color:#148299;">技术路线与原始证据</h2><hr />\n' +
+    '<h3>主流路线与横向对比</h3><p><em><span style="color:#6b788e;">代表作、核心假设、可比指标与结论冲突（关键数字回原文核对）。</span></em></p>\n' +
+    '<h3>研究空白</h3><p><em><span style="color:#6b788e;">作者指出的局限与自己发现的遗漏。</span></em></p>\n' +
+    '<h2 style="color:#6356c7;">个人总结</h2><hr />\n' +
+    '<h3>追读清单与下一步</h3><p><em><span style="color:#6b788e;">值得采用的路线、必读原始论文与优先验证的问题。</span></em></p>\n'
   ];
 
   function isValidPage(page, total) {
@@ -449,20 +449,26 @@
 
       if (!rows.length) return '';
       const colCount = Math.max(headers.length, ...rows.map(r => r.length));
-      const headingText = rawTitle ? (hasLeadingEmoji(rawTitle) ? rawTitle : '📊 ' + rawTitle) : '📊 结构对比';
-      const cellBase = 'border:1px solid #d5dfe3;padding:6px 8px;vertical-align:top;word-break:normal;overflow-wrap:break-word;';
+      const headingText = rawTitle || '结构对比';
+      const cellBase = 'border:1px solid rgba(128,142,175,0.22);padding:7px 10px;vertical-align:top;word-break:normal;overflow-wrap:break-word;';
+      const colAttr = i => (i === 0 && colCount >= 2 ? ' data-colwidth="116"' : '');
       const thead = headers.length
         ? '<thead><tr>' + Array.from({ length: colCount }, (_, i) =>
-          '<th style="' + cellBase + 'background-color:#eef5f8;color:#193c47;text-align:left;">' + formatInline(headers[i] || '') + '</th>'
+          '<th' + colAttr(i) + ' style="' + cellBase + 'background-color:rgba(96,122,205,0.14);text-align:left;">' + formatInline(headers[i] || '') + '</th>'
         ).join('') + '</tr></thead>'
         : '';
       const tbody = '<tbody>' + rows.map((r, idx) =>
-        '<tr>' + Array.from({ length: colCount }, (_, i) =>
-          '<td style="' + cellBase + 'background-color:' + (idx % 2 ? '#f8fbfc' : '#ffffff') + ';color:#193c47;">' + formatInline(r[i] || '') + '</td>'
-        ).join('') + '</tr>'
+        '<tr>' + Array.from({ length: colCount }, (_, i) => {
+          const rowBg = idx % 2 ? 'background-color:rgba(128,142,175,0.06);' : '';
+          const cellVal = formatInline(r[i] || '');
+          const cellBody = (i === 0 && colCount >= 2 && cellVal && !cellVal.includes('<strong>'))
+            ? '<strong>' + cellVal + '</strong>'
+            : cellVal;
+          return '<td' + colAttr(i) + ' style="' + cellBase + rowBg + '">' + cellBody + '</td>';
+        }).join('') + '</tr>'
       ).join('') + '</tbody>';
       return '<h3>' + esc(headingText) + '</h3>' +
-        '<table style="border-collapse:collapse;width:100%;margin:6px 0;">' + thead + tbody + '</table>';
+        '<table style="border-collapse:collapse;width:100%;margin:8px 0;">' + thead + tbody + '</table>';
     }
 
     if (kind === 'flow') {
@@ -472,16 +478,16 @@
       const steps = rawSteps.map(normalizeStepText).filter(Boolean);
       if (!steps.length) return '';
 
-      const headingText = rawTitle ? (hasLeadingEmoji(rawTitle) ? rawTitle : '🔄 ' + rawTitle) : '🔄 核心流程';
+      const headingText = rawTitle || '核心流程';
       const compact = steps.length <= 6 && steps.every(s => s.length <= 32);
       if (compact) {
         return '<h3>' + esc(headingText) + '</h3>' +
-          '<p style="background-color:#f4f8fa;border:1px solid #d5dfe3;padding:8px 10px;word-break:normal;overflow-wrap:break-word;">' +
-          steps.map(s => formatInline(s)).join(' <span style="color:#516865;">→</span> ') +
-          '</p>';
+          '<blockquote><p>' +
+          steps.map(s => formatInline(s)).join(' <span style="color:#64748b;">→</span> ') +
+          '</p></blockquote>';
       }
       return '<h3>' + esc(headingText) + '</h3><ol>' +
-        steps.map((s, i) => '<li><p>' + (i > 0 ? '<span style="color:#516865;">→ </span>' : '') + formatInline(s) + '</p></li>').join('') +
+        steps.map((s, i) => '<li><p>' + (i > 0 ? '<span style="color:#64748b;">→ </span>' : '') + formatInline(s) + '</p></li>').join('') +
         '</ol>';
     }
 
@@ -492,7 +498,7 @@
       const listItems = rawItems.map(normalizeStepText).filter(Boolean);
       if (!listItems.length) return '';
 
-      const headingText = rawTitle ? (hasLeadingEmoji(rawTitle) ? rawTitle : '📋 ' + rawTitle) : '📋 结构要点';
+      const headingText = rawTitle || '结构要点';
       return '<h3>' + esc(headingText) + '</h3><ul>' +
         listItems.map(s => '<li><p>' + formatInline(s) + '</p></li>').join('') +
         '</ul>';
@@ -669,25 +675,36 @@
     const kindLabel = resolveVisualKindLabel(item.kind);
     const rawKind = str(item.kind) ? item.kind.trim().toLowerCase() : '';
     const isMathKind = rawKind === 'equation' || rawKind === 'derivation' || kindLabel === '公式' || kindLabel === '推导';
-    const kindBadge = kindLabel
-      ? '<span style="display:inline-block;background-color:#eef4f6;color:#2b5360;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:2px;">' + esc(kindLabel) + '</span> '
-      : '';
+    const kindBadge = kindLabel ? '<code>' + esc(kindLabel) + '</code> ' : '';
     const linksHtml = renderTargetLinks(item, pdf, lib, total);
     const formulaHtml = hasFormula ? renderFormulaBlock(item.formula) : '';
 
-    const lines = [];
+    let leadHtml = '';
+    let bodyHtml = '';
+
     if (Array.isArray(item.sections) && item.sections.length) {
-      if (hasWhy) lines.push(formatInline(item.why));
-      let detail = false;
+      if (hasWhy) leadHtml = wrapParagraphSafe(formatInline(item.why.trim()));
+      const mainPoints = [];
+      const detailPoints = [];
+      let inDetail = false;
       for (const section of item.sections) {
-        if (!detail && section?.label?.startsWith('图中观察')) {
-          detail = true;
-          lines.push('<strong>面板与原文详解</strong>');
+        if (!inDetail && section?.label?.startsWith('图中观察')) {
+          inDetail = true;
         }
         if (str(section?.label) && str(section.text)) {
-          lines.push('<strong>' + esc(section.label) + '</strong>　' +
-            (section.label.startsWith('原表摘录') || section.label.startsWith('关联表格线索') || section.label === '原文短引' || section.label.startsWith('同页核对线索') ? esc(section.text) : formatInline(section.text)));
+          const isLiteral = section.label.startsWith('原表摘录') ||
+            section.label.startsWith('关联表格线索') ||
+            section.label === '原文短引' ||
+            section.label.startsWith('同页核对线索');
+          const content = isLiteral ? esc(section.text) : formatInline(section.text);
+          const itemHtml = '<li>' + wrapParagraphSafe('<strong>' + esc(section.label) + '</strong>：' + content) + '</li>';
+          if (inDetail) detailPoints.push(itemHtml);
+          else mainPoints.push(itemHtml);
         }
+      }
+      if (mainPoints.length) bodyHtml += '<ul>' + mainPoints.join('') + '</ul>';
+      if (detailPoints.length) {
+        bodyHtml += '<p><strong>面板与原文详解</strong></p><ul>' + detailPoints.join('') + '</ul>';
       }
     } else if (hasStructured) {
       if (hasWhy) {
@@ -695,22 +712,24 @@
         const structuredNorms = [item.reading, item.numbers, item.supports].filter(str).map(normOverlap).filter(Boolean);
         const duplicated = !wNorm || structuredNorms.some(sn => wNorm.includes(sn) || sn.includes(wNorm));
         if (!duplicated) {
-          lines.push(formatInline(item.why.trim()));
+          leadHtml = wrapParagraphSafe(formatInline(item.why.trim()));
         }
       }
+      const subItems = [];
       if (isMathKind) {
-        if (hasReading) lines.push('<strong>变量与含义</strong>：' + formatInline(item.reading.trim()));
-        if (hasNumbers) lines.push('<strong>条件与参数</strong>：' + formatInline(item.numbers.trim()));
-        if (hasSupports) lines.push('<strong>作用与边界</strong>：' + formatInline(item.supports.trim()));
+        if (hasReading) subItems.push('<li>' + wrapParagraphSafe('<strong>变量与含义</strong>：' + formatInline(item.reading.trim())) + '</li>');
+        if (hasNumbers) subItems.push('<li>' + wrapParagraphSafe('<strong>条件与参数</strong>：' + formatInline(item.numbers.trim())) + '</li>');
+        if (hasSupports) subItems.push('<li>' + wrapParagraphSafe('<strong>作用与边界</strong>：' + formatInline(item.supports.trim())) + '</li>');
       } else {
-        if (hasReading) lines.push('<strong>读法</strong>：' + formatInline(item.reading.trim()));
+        if (hasReading) subItems.push('<li>' + wrapParagraphSafe('<strong>读法</strong>：' + formatInline(item.reading.trim())) + '</li>');
         const note = tableRangeNote(item, options.pageTexts);
-        if (note) lines.push('<strong style="color:#954510;">' + esc(note) + '</strong>');
-        if (hasNumbers) lines.push('<strong>关键数据</strong>：' + formatInline(item.numbers.trim()));
-        if (hasSupports) lines.push('<strong>结论与边界</strong>：' + formatInline(item.supports.trim()));
+        if (note) subItems.push('<li><p><strong style="color:#9a3412;">' + esc(note) + '</strong></p></li>');
+        if (hasNumbers) subItems.push('<li>' + wrapParagraphSafe('<strong>关键数据</strong>：' + formatInline(item.numbers.trim())) + '</li>');
+        if (hasSupports) subItems.push('<li>' + wrapParagraphSafe('<strong>结论与边界</strong>：' + formatInline(item.supports.trim())) + '</li>');
       }
+      if (subItems.length) bodyHtml = '<ul>' + subItems.join('') + '</ul>';
     } else if (hasWhy) {
-      lines.push(formatInline(item.why.trim()));
+      leadHtml = wrapParagraphSafe(formatInline(item.why.trim()));
     }
 
     let cropHtml = '';
@@ -731,19 +750,12 @@
       const caption = str(clip.caption) ? clip.caption.trim() : defaultCaption;
       const altText = str(clip.caption) ? clip.caption.trim() : item.label.trim();
       cropHtml = '<p><img src="' + esc(uri) + '" alt="' + esc(altText) + '"' + widthAttr + heightAttr + keyAttr +
-        ' style="max-width:100%;height:auto;border:1px solid #dbe4e2;border-radius:4px;" /><br />' +
-        '<small style="color:#516865;">' + esc(caption) + '</small></p>';
+        ' style="max-width:100%;height:auto;border:1px solid rgba(15,36,84,0.12);border-radius:6px;" /><br />' +
+        '<em><span style="color:#64748b;">' + esc(caption) + '</span></em></p>';
     }
 
     const headHtml = kindBadge + linksHtml + '　<strong>' + formatInline(item.label.trim()) + '</strong>';
-    if (formulaHtml) {
-      const bodyHtml = lines.length ? wrapParagraphSafe(lines.join('<br />')) : '';
-      return '<li>' + wrapParagraphSafe(headHtml) + formulaHtml + bodyHtml + cropHtml + '</li>';
-    }
-
-    return '<li>' +
-      wrapParagraphSafe(headHtml + (lines.length ? '<br />' + lines.join('<br />') : '')) +
-      cropHtml + '</li>';
+    return '<li>' + wrapParagraphSafe(headHtml) + formulaHtml + leadHtml + bodyHtml + cropHtml + '</li>';
   }
 
   function renderParagraphs(text, inlineFormat) {
@@ -769,9 +781,9 @@
     }
     if (!lines.length) return '';
     if (lines.length === 1) {
-      return '<h3>⚠️ ' + heading + '</h3>' + wrapParagraphSafe(formatInline(lines[0]));
+      return '<h3>' + heading + '</h3>' + wrapParagraphSafe(formatInline(lines[0]));
     }
-    return '<h3>⚠️ ' + heading + '</h3><ul>' +
+    return '<h3>' + heading + '</h3><ul>' +
       lines.map(l => '<li>' + wrapParagraphSafe(formatInline(l)) + '</li>').join('') +
       '</ul>';
   }
@@ -1347,9 +1359,9 @@
       /experiment|prediction|solution|equation|comparison|实验/i.test(f.text) ? 1 : 0;
     const links = figureCatalog(pages,total).filter(f => !known.has(f.id))
       .sort((a,b) => priority(b) - priority(a)).slice(0, 4)
-      .map(f => 'Fig. ' + f.id + ' · ' + esc(f.text.length > 80 ? f.text.slice(0,80) + '…' : f.text) +
-        '　' + renderTargetLinks(f,pdf,lib,total));
-    return links.length ? '<h3>图注定位（未单列解读）</h3><p>' + links.join('<br />') + '</p>' : '';
+      .map(f => '<li><p>' + renderTargetLinks(f,pdf,lib,total) + '　<strong>Fig. ' + f.id + '</strong> · ' +
+        esc(f.text.length > 80 ? f.text.slice(0,80) + '…' : f.text) + '</p></li>');
+    return links.length ? '<h3>图注定位（未单列解读）</h3><ul>' + links.join('') + '</ul>' : '';
   }
 
   function keyEvidence(entries) {
@@ -1474,16 +1486,14 @@
         const fallback = !review && (!str(ai.mechanism) || !str(zh || abs));
         if (str(ai.focus) && (review || fallback || ![ai.mechanism, zh, abs].includes(ai.focus.trim()))) {
           const typeLabel = resolvePaperTypeLabel(ai.paperType);
-          const badge = typeLabel
-            ? '<span style="display:inline-block;background-color:#e9e1f7;color:#513975;padding:1px 6px;border-radius:3px;font-size:12px;margin-right:2px;">' + esc(typeLabel) + '</span> '
-            : '';
+          const badge = typeLabel ? '<code>' + esc(typeLabel) + '</code> ' : '';
           const focusText = ai.focus.trim().replace(/（[^（）]*）/g, phrase =>
             repeatsTable(phrase) && !/[。；：]/.test(phrase) ? '' : phrase);
-          blocks.focus = '<blockquote><strong>' + (review ? '研究范围与领域脉络' : fallback ? '论文定位' : '研究背景') + '</strong>　' + badge + formatInline(focusText) + '</blockquote>';
+          blocks.focus = '<blockquote>' + wrapParagraphSafe('<strong>' + (review ? '研究范围与领域脉络' : fallback ? '论文定位' : '研究背景') + '</strong>　' + badge + formatInline(focusText)) + '</blockquote>';
         }
 
         if (str(ai.mechanism)) {
-          blocks.mechanism = '<h3>' + (review ? '💡 研究路线与组织思路' : '💡 核心方法与直观理解') + '</h3>' + renderParagraphs(ai.mechanism, true);
+          blocks.mechanism = '<h3>' + (review ? '研究路线与组织思路' : '核心方法与直观理解') + '</h3>' + renderParagraphs(ai.mechanism, true);
         }
 
         const compactSentence = sentence => {
@@ -1510,7 +1520,7 @@
         const compactText = text => text.split(/(?<=。)/).map(compactSentence).join('').trim();
         if (compact && review && blocks.structure && str(ai.mechanism)) {
           const rest = compactText(ai.mechanism);
-          blocks.mechanism = str(rest) ? '<h3>💡 研究路线与组织思路</h3>' + renderParagraphs(rest, true) : '';
+          blocks.mechanism = str(rest) ? '<h3>研究路线与组织思路</h3>' + renderParagraphs(rest, true) : '';
         }
         const features = itemsOf('features').filter(str).map(text =>
           compact && review && blocks.structure ? compactText(text) : text
@@ -1521,7 +1531,7 @@
             .some(value => str(value) && value.includes(plain));
         });
         if (features.length) {
-          blocks.features = '<h3>' + (review ? (blocks.structure ? '🗂 补充比较与适用条件' : '🗂 领域框架与分类思路') : '✨ 相比已有工作的改进') + '</h3><ul>' +
+          blocks.features = '<h3>' + (review ? (blocks.structure ? '补充比较与适用条件' : '领域框架与分类思路') : '相比已有工作的改进') + '</h3><ul>' +
             features.map(v => '<li>' + wrapParagraphSafe(formatInline(v.trim())) + '</li>').join('') +
             '</ul>';
         }
@@ -1537,12 +1547,19 @@
           .filter(t => !(compact && review && blocks.structure &&
             rows.some(row => Array.isArray(row) && row[0] === t.term)));
         if (on('关键术语') && terms.length) {
-          blocks.terms = '<h3>🔑 关键术语与前置知识</h3><table style="width:100%;border-collapse:collapse;"><tbody>' +
-            trimList(terms, 5).map((v, i) =>
-              '<tr><td style="background-color:' + (i % 2 ? '#f8f6fc' : '#efeaf8') +
-              ';color:#382955;padding:6px 8px;word-break:normal;overflow-wrap:break-word;"><strong>' +
-              formatInline(v.term.trim()) + '</strong><br />' + formatInline(termMeaning(v).trim()) + '</td></tr>'
-            ).join('') +
+          const tCell = 'border:1px solid rgba(124,98,198,0.2);padding:7px 10px;vertical-align:top;word-break:normal;overflow-wrap:break-word;';
+          blocks.terms = '<h3>关键术语与前置知识</h3><table style="width:100%;border-collapse:collapse;">' +
+            '<thead><tr>' +
+            '<th data-colwidth="180" style="' + tCell + 'background-color:rgba(124,98,198,0.14);text-align:left;">术语 / 概念</th>' +
+            '<th style="' + tCell + 'background-color:rgba(124,98,198,0.14);text-align:left;">核心含义</th>' +
+            '</tr></thead><tbody>' +
+            trimList(terms, 5).map((v, i) => {
+              const bg = i % 2 ? 'background-color:rgba(124,98,198,0.06);' : '';
+              return '<tr>' +
+                '<td data-colwidth="180" style="' + tCell + bg + '"><strong>' + formatInline(v.term.trim()) + '</strong></td>' +
+                '<td style="' + tCell + bg + '">' + formatInline(termMeaning(v).trim()) + '</td>' +
+                '</tr>';
+            }).join('') +
             '</tbody></table>';
         }
 
@@ -1555,12 +1572,12 @@
               return new Set(parts).size === 3 && parts.every(n => names.includes(n)) ? '按表中三条' + kind : all;
             });
           };
-          blocks.route = '<h3>🗺️ 推荐阅读路线</h3><ol>' +
+          blocks.route = '<h3>推荐阅读路线</h3><ol>' +
             (compact ? readingStops(route) : route).map(p =>
-              '<li>' + wrapParagraphSafe(
-                renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong><br />' +
-                formatInline(routePurpose(p.why.trim()))
-              ) + '</li>'
+              '<li>' +
+              wrapParagraphSafe(renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong>') +
+              wrapParagraphSafe(formatInline(routePurpose(p.why.trim()))) +
+              '</li>'
             ).join('') +
             '</ol>';
         }
@@ -1590,9 +1607,9 @@
           if (visualItems.length) {
             const main = keyEvidence(visualItems);
             const group = primary => visualItems.filter(e => main.has(e) === primary).map(e => e.html).join('');
-            blocks.visuals = '<h3>📐 重点图表与公式</h3><ol>' + group(true) + '</ol>';
+            blocks.visuals = '<h3>重点图表与公式</h3><ol>' + group(true) + '</ol>';
             if (main.size < visualItems.length) {
-              blocks.extra = '<h3>📎 补充证据</h3><ol>' + group(false) + '</ol>';
+              blocks.extra = '<h3>补充证据</h3><ol>' + group(false) + '</ol>';
             }
           }
           if (figures) blocks.visuals = (blocks.visuals || '') + figures;
@@ -1600,10 +1617,12 @@
 
         const papers = (review && full) ? itemsOf('papers').filter(p => p && str(p.label) && str(p.why)) : [];
         if (papers.length) {
-          blocks.papers = '<h3>📚 代表性文献线索</h3><ol>' +
+          blocks.papers = '<h3>代表性文献线索</h3><ol>' +
             papers.map(p =>
-              '<li><p>' + renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong><br />' +
-              formatInline(p.why.trim()) + '</p></li>'
+              '<li>' +
+              wrapParagraphSafe(renderTargetLinks(p, pdf, lib, total) + '　<strong>' + formatInline(p.label.trim()) + '</strong>') +
+              wrapParagraphSafe(formatInline(p.why.trim())) +
+              '</li>'
             ).join('') +
             '</ol>';
         }
@@ -1612,7 +1631,7 @@
 
         const questions = itemsOf('questions').filter(str);
         if (on('引导问题') && questions.length) {
-          blocks.questions = '<h3>' + (review ? '🔎 比较与追读问题' : '🔎 带着问题读原文') + '</h3><ol>' +
+          blocks.questions = '<h3>' + (review ? '比较与追读问题' : '带着问题读原文') + '</h3><ol>' +
             trimList(questions, 2).map(q => '<li>' + wrapParagraphSafe(formatInline(q.trim())) + '</li>').join('') +
             '</ol>';
         }
@@ -1653,14 +1672,14 @@
         footerParts.push('页码链接仅表示原文位置匹配，推导与结论请回原文核对');
 
         sections.push(
-          '<p style="font-size:12px;color:#516865;margin-top:12px;"><em>' + esc(footerParts.join(' · ')) + '</em></p>'
+          '<p style="font-size:12px;color:#6b788e;margin-top:14px;"><span style="color:#6b788e;"><em>' + esc(footerParts.join(' · ')) + '</em></span></p>'
         );
 
-        guide = '<h2 style="color:#513975;background-color:#e9e1f7;">🧭 AI 阅读导引</h2><hr />' + sections.join('');
+        guide = '<h2 style="color:#3b6df0;">AI 阅读导引</h2><hr />' + sections.join('');
       }
     }
 
-    // Metadata header & green table
+    // Editorial Frontmatter: clean title, translated subtitle, 2-column Swiss metadata table, standalone abstract blockquote
     const allCreators = typeof topItem?.getCreators === 'function' ? topItem.getCreators() : [];
     const authors = allCreators.filter(c => c && (c.creatorType === 'author' || c.creatorTypeID === 1));
     const people = (authors.length ? authors : allCreators)
@@ -1669,23 +1688,23 @@
     const year = (f('date').match(/(?:18|19|20)\d{2}/) || [])[0];
     const date = f('date').split('T')[0];
 
-    let s = '<h1 style="color:#193c47; background-color:#eef9fd; padding:8px; word-break:normal; overflow-wrap:break-word;">' +
-      esc((date ? '(' + date + ') ' : '') + (title || '未命名')) + '</h1>';
+    let s = '<h1 style="word-break:normal;overflow-wrap:break-word;">' +
+      esc(title || '未命名') + '</h1>';
     if (cn && cn !== title) {
-      s += '<p style="color:#193c47; background-color:#eef9fd; padding:8px; word-break:normal; overflow-wrap:break-word;"><strong>' +
-        esc(cn) + '</strong></p>';
+      s += '<p style="word-break:normal;overflow-wrap:break-word;"><span style="color:#6b788e;"><strong>' +
+        esc(cn) + '</strong></span></p>';
     }
 
     s += '<table style="width:100%;border-collapse:collapse;"><tbody>';
-    let rowIdx = 0;
-    const addRow = (label, valueHtml, bg, wrapMode) => {
+    const addRow = (label, valueHtml, wrapMode) => {
       if (!valueHtml) return;
-      const cellBg = bg || (++rowIdx % 2 ? '#dbeedd' : '#f3faf4');
       const wrapStyle = wrapMode === 'anywhere'
         ? 'word-break:normal;overflow-wrap:anywhere;'
         : 'word-break:normal;overflow-wrap:break-word;';
-      s += '<tr><td style="color:#193c47;background-color:' + cellBg + ';padding:8px;' + wrapStyle + '">' +
-        (label ? '<strong>' + esc(label) + '</strong>　' : '') + valueHtml + '</td></tr>';
+      s += '<tr>' +
+        '<td data-colwidth="76" style="background-color:rgba(128,142,175,0.11);padding:7px 10px;vertical-align:top;white-space:nowrap;"><strong>' + esc(label) + '</strong></td>' +
+        '<td style="padding:7px 12px;vertical-align:top;' + wrapStyle + '">' + valueHtml + '</td>' +
+        '</tr>';
     };
 
     if (people.length) {
@@ -1697,9 +1716,11 @@
     const repo = f('repository');
     const venue = journal || conference || repo || f('bookTitle') || f('university') || f('publisher') || f('institution');
     const vol = f('volume') + (f('issue') ? '(' + f('issue') + ')' : '');
-    const pub = [venue, year, vol, f('pages') || f('articleNumber'), repo && extra('arXiv')].filter(Boolean);
+    const pub = [venue, date || year, vol, f('pages') || f('articleNumber'), repo && extra('arXiv')].filter(Boolean);
     if (pub.length) {
       addRow(journal ? '期刊' : conference ? '会议' : repo ? '预印本' : '来源', esc(pub.join(' · ')));
+    } else if (date) {
+      addRow('日期', esc(date));
     }
 
     if (journal) {
@@ -1717,7 +1738,7 @@
       addRow('期刊指标', esc(rank || fallbackRank));
     }
 
-    addRow('直达', links.join('　·　'), null, 'anywhere');
+    addRow('直达', links.join(' · '), 'anywhere');
 
     const tags = (typeof topItem?.getTags === 'function' ? topItem.getTags() : []).filter(t => t && str(t.tag));
     const stateTags = tags.filter(t => t.tag.startsWith('/')).map(t => t.tag);
@@ -1727,25 +1748,6 @@
     addRow('个人标签', esc(manualTags.join(' · ')));
     addRow('关键词', esc(autoTags.slice(0, 4).join(' · ')));
 
-    const abstractText = zh || abs;
-    if (str(abstractText)) {
-      const absLabel = zh
-        ? (machine ? ('中文摘要 · ' + (str(provider) ? provider.trim() : 'AI')) : '摘要翻译')
-        : '摘要';
-      const absParas = zh
-        ? splitParagraphsPreservingBlockMath(abstractText)
-        : abstractText.split(/\r?\n+/).map(p => p.trim()).filter(Boolean);
-      const absHtml = absParas.length > 1
-        ? absParas.map(p => (zh ? wrapParagraphSafe(formatInline(p)) : '<p>' + esc(p) + '</p>')).join('')
-        : (zh ? formatInline(absParas[0]) : esc(absParas[0]));
-      if (absParas.length > 1) {
-        s += '<tr><td style="color:#193c47;background-color:#fff6e4;padding:8px;word-break:normal;overflow-wrap:break-word;"><strong>' +
-          esc(absLabel) + '</strong>' + absHtml + '</td></tr>';
-      } else {
-        addRow(absLabel, absHtml, '#fff6e4');
-      }
-    }
-
     const annCount = files.reduce((acc, x) => {
       try {
         const anns = typeof x.getAnnotations === 'function' ? x.getAnnotations() : [];
@@ -1754,14 +1756,29 @@
         return acc;
       }
     }, 0);
-    addRow('建卡', esc([new Date().toLocaleDateString(), ...stateTags, annCount ? annCount + ' 条文字标注' : ''].filter(Boolean).join('　·　')));
+    addRow('建卡', esc([new Date().toLocaleDateString(), ...stateTags, annCount ? annCount + ' 条文字标注' : ''].filter(Boolean).join(' · ')));
+
+    let abstractCallout = '';
+    const abstractText = zh || abs;
+    if (str(abstractText)) {
+      const absLabelHtml = zh
+        ? (machine
+          ? ('<strong>中文摘要</strong> · <span style="color:#6b788e;">' + esc(str(provider) ? provider.trim() : 'AI') + '</span>')
+          : '<strong>摘要翻译</strong>')
+        : '<strong>摘要</strong>';
+      const absParas = zh
+        ? splitParagraphsPreservingBlockMath(abstractText)
+        : abstractText.split(/\r?\n+/).map(p => p.trim()).filter(Boolean);
+      const absBodyHtml = absParas.map(p => (zh ? wrapParagraphSafe(formatInline(p)) : '<p>' + esc(p) + '</p>')).join('');
+      abstractCallout = '<blockquote><p>' + absLabelHtml + '</p>' + absBodyHtml + '</blockquote>';
+    }
 
     const original = (zh && abs && zh !== abs)
-      ? '<h2 style="color:#436363;background-color:#eef3f3;">📄 摘要原文</h2><hr />' + renderParagraphs(abs, false)
+      ? '<h2 style="color:#6b788e;">摘要原文</h2><hr />' + renderParagraphs(abs, false)
       : '';
 
     const handTemplates = settings['手写区模板'] === '完整' ? hands : compactHands;
-    return s + '</tbody></table>' + guide + handTemplates[review ? 1 : 0] + original;
+    return s + '</tbody></table>' + abstractCallout + guide + handTemplates[review ? 1 : 0] + original;
   }
 
   function isWrappedSchemaV9(s) {
