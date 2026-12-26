@@ -514,7 +514,8 @@ C 用 PDF.js 页文，句末 .!? 后换行且下一行以英文大写或数字�
 - [x] **真实 API 复测**：隔离 Zotero 使用 `0.3.17` 复测 `FT-Transformer`（`2106.11959`），图注目录恢复为 `["1","2","3"]`，图 2 思考模式以 **30,782 tokens / 28.7 秒**一次通过，5/5 条证据全部保留、0 误杀告警。
 - [x] **隔离 Zotero 10 模拟与自动更新验收**：`tests/trial.js` 全流程通过（`anchors [5,7,3,[5,6],5,10,15,null]`、`editor math=4 image=900x415`、KaTeX 预览/队列/取消/非模态确认/重启恢复全过）；`scripts/test_update.py` 三阶段通过，未修改 `dist/PaperGuide-0.3.17-dev.xpi` 在空白 Profile + `checkUpdateSecurity=true` 下激活（`version=0.3.17 active=true`）。
 - [x] **构建与日常 Zotero 安装**：`dist/PaperGuide-0.3.17-dev.xpi` SHA-256 `42e955aeb8c6c0912b7901a4f4c9ba507cdc31812b284d73f6fe5202be2f782d`。旧版 `0.3.16` 及配置备份于 `.local/backup-0.3.16-pre-0.3.17/`。正常退出并清理启动缓存后安装验证 `dist` 包并重启，核实 `extensions.json` 为 `0.3.17`、`active=true`、`appDisabled=false`，7 份用户 JSON 文件哈希未变。未公开发布。
-- [ ] **未测项**：本机终端无 macOS 辅助功能权限，日常 Zotero 菜单交互待用户实际使用时目视复核；`0.3.6 → 新版` 公网跨版本自动更新待决定正式发版后复验。
+- [x] **公开发布验收（2026-12-26）**：推送 `main` 与标签 `v0.3.17`（指向 `5e148c4`）。[分支检查](https://github.com/ZhangZhuorui5850/PaperGuide/actions/runs/51954370545)通过；tag 事件部署 Pages 受仓库环境规则限制（仅允许 `main`），通过 `main` 分支 `workflow_dispatch` 运行 [发布与 Pages 部署](https://github.com/ZhangZhuorui5850/PaperGuide/actions/runs/51954510127)全量通过。已从公网回下载 [PaperGuide-0.3.17.xpi](https://github.com/ZhangZhuorui5850/PaperGuide/releases/download/v0.3.17/PaperGuide-0.3.17.xpi) 校验 SHA-256 与本地构建包一致（`42e955aeb8c6c0912b7901a4f4c9ba507cdc31812b284d73f6fe5202be2f782d`），`scripts/update_manifest.py verify` 核验线上 [updates.json](https://zhangzhuorui5850.github.io/PaperGuide/updates.json) 同时保留 `0.3.6` 与 `0.3.17` 条目且哈希一致。
+- [ ] **未测项**：本机终端无 macOS 辅助功能权限，日常 Zotero 菜单交互待用户实际使用时目视复核；旧版 `0.3.6` 通过公网 `updates.json` 跨版本自动升级未在隔离真机实跑完成（本地 `scripts/test_update.py` 与线上清单格式/哈希均已通过）。
 
 ## 变更记录
 
@@ -564,3 +565,4 @@ C 用 PDF.js 页文，句末 .!? 后换行且下一行以英文大写或数字�
 | 2026-12-26 | 图号中心选段 | 五篇新原始研究和四个旧例完成复测，收益不稳定，保留基线。 |
 | 2026-12-26 | 导出/召回审计与思考对照 | 确认 0.3.16 Markdown 导出 0 实体乱码；20 篇普查暴露两行图注与折行误杀；证实 `deepseek-v4-pro` 不支持读图、`deepseek-flash` 思考开启在四图集达 12/12，并定位核验误杀与思考模式截断根因。 |
 | 2026-12-26 | 0.3.17 本地交付 | 修复 0→1 图注与引用召回（+23 图、0 破旧缓存）、证据核验结构指向误杀及思考模式 32k 额度与截断提示；通过全套离线/隔离/真实复测并安装启用至日常 Zotero，未公开发布。 |
+| 2026-12-26 | v0.3.17 已公开发布 | 推送 `main` 与 `v0.3.17`（`5e148c4`），经 `main` `workflow_dispatch` 完成 GitHub Release 与 GitHub Pages `updates.json` 部署（`51954510127`），公网 XPI 与线上清单逐字节校验通过。 |
