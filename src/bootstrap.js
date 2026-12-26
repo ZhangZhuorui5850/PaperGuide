@@ -3504,6 +3504,12 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     if ($('back')) {
       $('back').hidden = !item && !inSettings;
       $('back').textContent = item ? '笔记预览' : '任务状态';
+      if (inSettings) $('back').removeAttribute('aria-current');
+      else $('back').setAttribute('aria-current', 'page');
+    }
+    if ($('settings')) {
+      if (inSettings) $('settings').setAttribute('aria-current', 'page');
+      else $('settings').removeAttribute('aria-current');
     }
     $('main').scrollTop = 0;
   };
@@ -4285,6 +4291,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       const box = $('historyBox');
       if (!box) return;
       box.hidden = !box.hidden;
+      $('historyToggle').setAttribute('aria-pressed', String(!box.hidden));
       if (!box.hidden) {
         refreshHistoryUI().catch(() => {});
       }
@@ -4293,6 +4300,7 @@ async function setup(w, item, picked, action, setupOpts = {}) {
   if ($('historyClose')) {
     $('historyClose').onclick = () => {
       if ($('historyBox')) $('historyBox').hidden = true;
+      if ($('historyToggle')) $('historyToggle').setAttribute('aria-pressed', 'false');
     };
   }
   if ($('historyClear')) {

@@ -1,5 +1,25 @@
 # 版本记录
 
+## 0.3.18 · 2026-12-26（PG-008 本地版，未公开发布）
+
+完成 [PG-008](docs/PG-008-editorial-ui-polish.md) 阅读窗口与前端排版视觉重塑（Editorial Scholar Atelier 风格），不改动模型逻辑、缓存格式、隐私边界或 Zotero 笔记 schema v9 结构：
+
+### 用户可见变化
+- **品牌一体色彩与瑞士网格排版**：统一全窗口视觉语言为温润亚麻纸底、深靛墨色与印刷级钴蓝焦色（呼应 PaperGuide 折纸书签图标），顶栏、状态条、任务中心、历史抽屉、纸面与底栏共用同一垂直对齐基线；预览纸面与设置卡片顶部增加折纸书签渐变细饰带与多层纸面光影。
+- **出版级双语排印与导读纸面精修**：主阅读区居中收束至黄金阅读测宽（`880px`），论文题名采用系统学术衬线字体栈，元数据表与摘要块升级为精致扉页卡片，节标题改用左饰条微透眉标，PDF 跳转链升级为钴蓝引用胶囊，统一语义徽章细边与基线，消除 `<details>` 逐图面板展开后的多余首行空隙。
+- **导航激活态、定制控件与清晰操作层级**：顶栏切换器升级为胶囊分段导航并同步 `aria-current="page"` / `aria-pressed` 激活状态；全部 `<select>` 采用离线极简 SVG 折线箭头；底部操作栏区分辅助动作、钴蓝主生成按钮、组合式刷新控件与松柏翠启用态「新建子笔记」按钮；活跃任务徽章新增呼吸脉冲指示点并支持 `prefers-reduced-motion`；窄屏响应式断点优化标题、工具条与底栏布局，杜绝孤立掉行与水平溢出。
+
+### 兼容性与验证范围
+- **设置与缓存兼容**：100% 兼容旧版 `settings.json`、`index.json`、`history.json` 与全部已有缓存，无需迁移提示词。
+- **已验证（离线自动化 + 多轮视觉自审 + 隔离 Zotero 10 模拟实测，0 外部 API 请求）**：
+  - 完成 4 轮 × 7 视图离线渲染逐帧视觉自审（桌面导读扉页/正文公式与折叠面板/表格与手写区、任务确认+队列+历史、设置页+迁移条、640px 窄窗+展开 PDF 列表）。
+  - `make build` 全套离线回归通过（Node 24 全套单测、20 场景 `workflow-test.cjs`、8 项 `update-manifest-test.py`、`window.xhtml` XML 校验与 17 文件逐字节打包校验）。
+  - 隔离 Zotero 10 真机通过 `picker-only`（`PG-006 done`）与完整全流程（`done`，含 `pg002-preview-katex ok count=9 display=2 size=97x21 btnBg=rgb(255, 255, 255)`、`pg005-nonmodal-confirm ok httpCalls=1`）。
+- **安装包摘要、日常库状态与回滚路径**：
+  - `dist/PaperGuide-0.3.18-dev.xpi` SHA-256：`4ed61579a6ba3c0b278a1d3e4a4308fdf6177204f66cc7c13d8c901531fa179f`。
+  - **已安装并启用至本机日常 Zotero 10**（`0.3.18`，`active: true`，8 份用户 JSON 文件哈希零变动）。
+  - 旧版 `0.3.17` XPI、`extensions.json` 与 `addonStartup.json.lz4` 已备份至 `.local/backup-0.3.17-pre-0.3.18/`，随时可安全回滚。
+
 ## [0.3.17](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.17) · 2026-12-26（PG-004 导读质量、逐图解读与核验收敛发布）
 
 汇总 `0.3.7`–`0.3.17` 全部导读结构、逐图解读、自动高清裁图与核验改进并公开发布（`0.3.6+` 用户可通过 Zotero 内置「检查更新」自动升级）：

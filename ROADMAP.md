@@ -1,5 +1,7 @@
 # 阶段目标与验收清单
 
+[PG-008 前端排版重塑](docs/PG-008-editorial-ui-polish.md) · 0.3.18 已完成多轮视觉自审、隔离 Zotero 10 全流程实测并安装启用至日常 Zotero（本地交付，未公开发布）。
+
 [PG-007 项目图标](docs/PG-007-icon.md) · 0.3.5 已安装并启用，日常 Zotero 的条目右键菜单图标与子菜单已实测。
 
 [PG-006 正文 PDF 选择器](docs/PG-006-pdf-picker.md) · 0.3.3 隔离测试通过，日常 Zotero 已加载并启用，日常菜单待目视复核。
