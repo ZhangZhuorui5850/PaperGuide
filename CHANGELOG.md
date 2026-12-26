@@ -1,5 +1,15 @@
 # 版本记录
 
+## 0.3.22 · 2026-12-26（PG-010 像素级视觉精修 · 本地版，未公开发布）
+
+基于日常 Zotero 10 + Better Notes 真机截图完成 [PG-010](docs/PG-010-zotero-note-editor-redesign.md) 终轮 6 项像素级精修：
+
+- **消除 Better Notes `[H2]`/`[H3]` 徽章压线穿模**：对 `h2::before` 与 `h3::before` 外移补偿（`translateX(-18px)` / `translateX(-14px)`），让 `[H1]`、`[H2]`、`[H3]` 在左侧边栏垂直排成一条笔直基准线。
+- **扉页元信息瑞士网格左对齐**：扉页标签 `strong:first-child` 固定 `min-width: 4.5em`，2/3/4 字字段的右侧值精确垂直对齐。
+- **消除左边框圆角弯钩 & `h3` 胶囊竖标**：`h2` 节带与独立摘要 `blockquote`（含预览窗摘要/确认卡）收紧左侧圆角为 `3px`/`4px` 消除弯钩畸变；`h3` 改用与文字高度精准居中对齐的 `3px × 14px` 胶囊竖标，告别穿透底线尾巴。
+- **展板卡片序号与柔和微交互**：`ol > li::marker` 升级为钴蓝等宽序号，卡片悬停边框提亮与柔影浮起、PDF 胶囊悬停钴蓝反馈，完整尊重 `prefers-reduced-motion`。
+- **验收与安装**：Better Notes `3.3.6` 并存真机 2x Retina 截屏核验达标，`make build` 与隔离 Zotero 10 全流程 E2E 全绿通过；`dist/PaperGuide-0.3.22-dev.xpi` SHA-256 `bbcaa3dd135826a3a720b675e6f0fe5c8cbb6845c037dff19f604018ed442f16`，已备份 `0.3.21` 至 `.local/backup-0.3.21-pre-0.3.22/` 并安全安装启用至日常 Zotero（`0.3.22`、`active: true`、8 份用户 JSON 哈希零变动）。
+
 ## 0.3.21 · 2026-12-26（PG-010 复用编辑器挂载修复 · 本地版，未公开发布）
 
 修复 [PG-010](docs/PG-010-zotero-note-editor-redesign.md) `0.3.20` 在日常 Zotero 主窗口右侧栏及 Better Notes 复用 `<note-editor>` iframe 时未触发样式注入的问题：

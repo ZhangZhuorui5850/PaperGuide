@@ -1,6 +1,6 @@
 # PG-010 · Zotero 笔记编辑器原生样式增强与纯 HTML 排版修复（A+B）
 
-2026-12-26 · 状态：已验证并安装至日常 Zotero（`0.3.21` 本地交付，未公开发布） · 反馈版本：0.3.19 / 0.3.20 · 交付版本：0.3.21
+2026-12-26 · 状态：已验证并安装至日常 Zotero（`0.3.22` 本地交付，未公开发布） · 反馈版本：0.3.19 / 0.3.20 / 0.3.21 · 交付版本：0.3.22
 
 ## 背景与根因证据
 
@@ -37,3 +37,4 @@
 
 - 2026-12-26：基于用户真实 Zotero 10 截图反馈立项，完成方案 A+B 实现、2 轮真机 Zotero 10 笔记编辑器截屏自审、`0.3.20` 离线/隔离真机回归及日常 Zotero 安全安装验收。
 - 2026-12-26（`0.3.21` 修复）：针对用户日常库主窗口右侧栏与 Better Notes 复用 `<note-editor>` iframe 导致 `0.3.20` 错过 `document-element-inserted` 的漏挂问题，新增 `Zotero.Notes.registerEditorInstance` 链式钩子（停用时无损还原）与 `Services.wm` 全窗口现有 `<note-editor>` 扫描；在与 Better Notes `3.3.6` 并存的隔离 Zotero 10 中实测主窗右侧栏选中/切换普通笔记/切回 PaperGuide 笔记均准确生效（`RIGHT_PANE_PG tag=1` / `RIGHT_PANE_PLAIN tag=null` / `RIGHT_PANE_BACK_PG tag=1`），`dist/PaperGuide-0.3.21-dev.xpi`（SHA-256 `749f58ae0909eff93e693dd41a14bf99cb73efc0a7855ea80498e2a2e4bbc428`）全套回归与隔离 E2E 通过并安装启用至日常 Zotero。
+- 2026-12-26（`0.3.22` 像素级精修）：基于用户日常 Zotero 10 + Better Notes 真机截图完成终轮 6 项细节打磨——`h2`/`h3` 外移 Better Notes `[H2]`/`[H3]` 徽章（`translateX(-18px/-14px)`）使其与 `[H1]` 垂直对齐零压线、扉页标签 `min-width: 4.5em` 实现全行瑞士左对齐、`h2` 与摘要 `blockquote` 收紧左侧圆角（`3px 9px/10px`）消除左边框弯钩畸变、`h3` 改用文字高度居中 `3px × 14px` 胶囊竖标不再穿透底线、展板卡片增钴蓝 `::marker` 序号与悬停微交互（尊重 `prefers-reduced-motion`）；真机 Better Notes 并存 2x 截图与隔离 E2E 全绿通过，`dist/PaperGuide-0.3.22-dev.xpi`（SHA-256 `bbcaa3dd135826a3a720b675e6f0fe5c8cbb6845c037dff19f604018ed442f16`）已备份并安装启用至日常 Zotero。

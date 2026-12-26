@@ -1833,10 +1833,11 @@ html[data-pg-note="1"] {
   --pg-teal-soft: rgba(17, 98, 115, 0.09);
   --pg-iris: #4d3780;
   --pg-iris-soft: rgba(77, 55, 128, 0.085);
-  --pg-border: rgba(15, 25, 52, 0.1);
-  --pg-hairline: rgba(15, 25, 52, 0.06);
+  --pg-border: rgba(15, 25, 52, 0.11);
+  --pg-hairline: rgba(15, 25, 52, 0.075);
   --pg-math-bg: #faf8f2;
   --pg-shadow-card: 0 1px 2px rgba(10, 22, 61, 0.04), 0 4px 12px -6px rgba(10, 22, 61, 0.08);
+  --pg-shadow-card-hover: 0 2px 6px rgba(10, 22, 61, 0.06), 0 8px 20px -8px rgba(27, 69, 228, 0.14);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1861,10 +1862,11 @@ html[data-pg-note="1"] {
     --pg-teal-soft: rgba(87, 189, 209, 0.12);
     --pg-iris: #b29df0;
     --pg-iris-soft: rgba(178, 157, 240, 0.12);
-    --pg-border: rgba(255, 255, 255, 0.12);
-    --pg-hairline: rgba(255, 255, 255, 0.07);
+    --pg-border: rgba(255, 255, 255, 0.13);
+    --pg-hairline: rgba(255, 255, 255, 0.085);
     --pg-math-bg: rgba(255, 255, 255, 0.04);
     --pg-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.25);
+    --pg-shadow-card-hover: 0 3px 10px rgba(0, 0, 0, 0.38);
   }
 }
 
@@ -1951,8 +1953,11 @@ html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type table td {
 }
 
 html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type table td strong:first-child {
+  display: inline-block;
+  min-width: 4.5em;
   color: var(--pg-ink-secondary);
   font-size: 0.92em;
+  font-weight: 600;
   letter-spacing: 0.02em;
 }
 
@@ -1961,14 +1966,14 @@ html[data-pg-note="1"] .primary-editor .tableWrapper table td span[style*="backg
   background-color: transparent !important;
 }
 
-/* Standalone Editorial Abstract Callout */
+/* Standalone Editorial Abstract Callout (crisp left corners prevent border-left hook artifact) */
 html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type + blockquote {
-  margin: 0.9em 0 1.6em;
-  padding: 13px 18px;
+  margin: 0.9em 0 1.65em;
+  padding: 14px 18px;
   background: var(--pg-parchment);
   border: 1px solid var(--pg-parchment-border);
   border-left: 3.5px solid var(--pg-parchment-accent);
-  border-radius: 10px;
+  border-radius: 3px 10px 10px 3px;
   box-shadow: var(--pg-shadow-card);
   color: var(--pg-ink);
 }
@@ -1999,7 +2004,7 @@ html[data-pg-note="1"] .primary-editor blockquote {
 html[data-pg-note="1"] .primary-editor blockquote > p:first-child { margin-top: 0; }
 html[data-pg-note="1"] .primary-editor blockquote > p:last-child { margin-bottom: 0; }
 
-/* Major Section Headings (h2) — Distinct Authoritative Banner (override Zotero's padding-left:0!important) */
+/* Major Section Headings (h2) — Distinct Authoritative Banner (crisp left radius + Better Notes icon clearance) */
 html[data-pg-note="1"] .primary-editor > h2:not([data-indent]) {
   font-size: 1.22em;
   font-weight: 700;
@@ -2007,10 +2012,19 @@ html[data-pg-note="1"] .primary-editor > h2:not([data-indent]) {
   line-height: 1.38;
   margin: 1.9em 0 0.85em;
   padding: 9px 14px !important;
-  border-radius: 9px;
+  border-radius: 3px 9px 9px 3px;
   border-left: 3.5px solid var(--pg-accent);
   background: var(--pg-accent-soft);
   color: var(--pg-ink-heading);
+}
+
+/* Shift Better Notes [H2]/[H3] gutter badges cleanly to the left margin so they align with [H1] and never collide with accent bars */
+html[data-pg-note="1"] .primary-editor > h2:not([data-indent])::before {
+  transform: translateX(-18px);
+}
+
+html[data-pg-note="1"] .primary-editor > h3:not([data-indent])::before {
+  transform: translateX(-14px);
 }
 
 html[data-pg-note="1"] .primary-editor > h2:has(span[style*="31, 138, 91"]),
@@ -2041,24 +2055,25 @@ html[data-pg-note="1"] .primary-editor > h2 + hr {
   display: none;
 }
 
-/* Subsection Headings (h3) — Clear Step Above Body Text with Crisp Left Breathing Space */
+/* Subsection Headings (h3) — Text-Height Capsule Accent Bar (never penetrates underline or collides with gutter icon) */
 html[data-pg-note="1"] .primary-editor > h3:not([data-indent]) {
-  font-size: 1.07em;
+  font-size: 1.08em;
   font-weight: 700;
   line-height: 1.42;
   color: var(--pg-ink-heading);
-  margin: 1.55em 0 0.7em;
+  margin: 1.55em 0 0.72em;
   padding: 2px 0 7px 12px !important;
-  border-left: 3px solid var(--pg-accent);
+  border-left: 0;
+  background: linear-gradient(var(--pg-accent), var(--pg-accent)) no-repeat 0 5px / 3px 14px;
   border-bottom: 1px solid var(--pg-hairline);
 }
 
 /* Atelier Margin Notes: Dashed Editorial Prompt Boxes inside Handwritten Sections */
 html[data-pg-note="1"] .primary-editor > h2:has(span[style*="31, 138, 91"]) ~ h3:not([data-indent]) {
-  border-left-color: var(--pg-emerald);
+  background: linear-gradient(var(--pg-emerald), var(--pg-emerald)) no-repeat 0 5px / 3px 14px;
   border-bottom: 0;
   margin-top: 1.25em;
-  margin-bottom: 0.4em;
+  margin-bottom: 0.42em;
   padding-bottom: 2px !important;
 }
 
@@ -2085,29 +2100,48 @@ html[data-pg-note="1"] .primary-editor > p {
 
 /* Exhibit Cards for Ordered Lists (Visuals, Figures, Reading Route, Questions) */
 html[data-pg-note="1"] .primary-editor > ol {
-  padding-left: 1.65rem;
-  margin: 0.65em 0 1.25em;
+  padding-left: 1.75rem;
+  margin: 0.7em 0 1.35em;
 }
 
 html[data-pg-note="1"] .primary-editor > ol > li {
-  margin: 0.75em 0;
-  padding: 12px 15px;
+  margin: 0.85em 0;
+  padding: 13px 16px;
   background: var(--pg-card);
   border: 1px solid var(--pg-border);
   border-radius: 10px;
   box-shadow: var(--pg-shadow-card);
-  line-height: 1.72;
+  line-height: 1.74;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+html[data-pg-note="1"] .primary-editor > ol > li:hover {
+  border-color: var(--pg-accent-border);
+  background: var(--pg-card-hover);
+  box-shadow: var(--pg-shadow-card-hover);
+}
+
+html[data-pg-note="1"] .primary-editor > ol > li::marker {
+  color: var(--pg-accent);
+  font-weight: 700;
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
 }
 
 html[data-pg-note="1"] .primary-editor > ol > li > p {
-  margin: 0.42em 0;
-  line-height: 1.72;
+  margin: 0.48em 0;
+  line-height: 1.74;
+}
+
+html[data-pg-note="1"] .primary-editor > ol > li > p:not(:first-child) > strong:first-child {
+  color: var(--pg-ink-heading);
+  letter-spacing: 0.01em;
 }
 
 html[data-pg-note="1"] .primary-editor > ol > li > p:first-child {
   margin-top: 0;
-  padding-bottom: 0.5em;
-  margin-bottom: 0.55em;
+  padding-bottom: 0.55em;
+  margin-bottom: 0.6em;
   border-bottom: 1px solid var(--pg-hairline);
 }
 
@@ -2177,8 +2211,22 @@ html[data-pg-note="1"] .primary-editor a[href^="zotero://open-pdf/"] {
   border: 1px solid var(--pg-accent-border);
   border-radius: 5px;
   padding: 0 7px;
+  margin-right: 2px;
   text-decoration: none;
   font-variant-numeric: tabular-nums;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+html[data-pg-note="1"] .primary-editor a[href^="zotero://open-pdf/"]:hover {
+  background: var(--pg-accent-border);
+  border-color: var(--pg-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-pg-note="1"] .primary-editor > ol > li,
+  html[data-pg-note="1"] .primary-editor a[href^="zotero://open-pdf/"] {
+    transition: none;
+  }
 }
 
 html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type a[href^="zotero://open-pdf/"] {
