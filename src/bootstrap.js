@@ -24,6 +24,7 @@ var pendingConfirm = null;
 var modalPromptOpen = false;
 var noteStyleEnabled = true;
 var noteStyleObserverRegistered = false;
+var origRegisterEditorInstance = null;
 const noteStyleDocs = new Map();
 const inFlightCancellers = new Set();
 const recordedHistoryIds = new Set();
@@ -528,8 +529,7 @@ const noteStyleDocObserver = {
   },
 };
 
-function syncAllNoteEditorStyles(enabled) {
-  noteStyleEnabled = Boolean(enabled);
+function collectAllNoteEditorDocs() {
   const docs = new Set(noteStyleDocs.keys());
   try {
     const instances = Zotero?.Notes?._editorInstances;
@@ -540,6 +540,45 @@ function syncAllNoteEditorStyles(enabled) {
       }
     }
   } catch {}
+  try {
+    if (typeof Services !== 'undefined' && Services.wm?.getEnumerator) {
+      const en = Services.wm.getEnumerator(null);
+      while (en.hasMoreElements()) {
+        const win = en.getNext();
+        const editors = win?.document?.querySelectorAll?.('note-editor');
+        if (!editors) continue;
+        for (const ed of editors) {
+          const d = ed?._iframe?.contentDocument || ed?.querySelector?.('#editor-view')?.contentDocument;
+          if (d) docs.add(d);
+        }
+      }
+    }
+  } catch {}
+  return docs;
+}
+
+function attachEditorInstanceDoc(inst) {
+  if (closed || !noteStyleEnabled || !inst) return;
+  const run = () => {
+    if (closed || !noteStyleEnabled) return;
+    try {
+      const d = inst._iframeWindow?.document;
+      if (d) {
+        attachNoteEditorDocument(d);
+        updateNoteDocTag(d);
+      }
+    } catch {}
+  };
+  run();
+  if (inst._initPromise && typeof inst._initPromise.then === 'function') {
+    inst._initPromise.then(run, () => {});
+  }
+  setTimeout(run, 180);
+}
+
+function syncAllNoteEditorStyles(enabled) {
+  noteStyleEnabled = Boolean(enabled);
+  const docs = collectAllNoteEditorDocs();
   for (const d of docs) {
     if (noteStyleEnabled) attachNoteEditorDocument(d);
     else detachNoteEditorDoc(d);
@@ -547,6 +586,14 @@ function syncAllNoteEditorStyles(enabled) {
 }
 
 function teardownNoteEditorStyles() {
+  if (origRegisterEditorInstance && typeof Zotero !== 'undefined' && Zotero.Notes) {
+    try {
+      if (Zotero.Notes.registerEditorInstance && Zotero.Notes.registerEditorInstance.__pgWrapped) {
+        Zotero.Notes.registerEditorInstance = origRegisterEditorInstance;
+      }
+    } catch {}
+    origRegisterEditorInstance = null;
+  }
   if (typeof Services !== 'undefined' && Services.obs && noteStyleObserverRegistered) {
     try {
       Services.obs.removeObserver(noteStyleDocObserver, 'document-element-inserted');
@@ -576,6 +623,17 @@ async function initNoteEditorStyles() {
       Services.obs.addObserver(noteStyleDocObserver, 'document-element-inserted');
       noteStyleObserverRegistered = true;
     } catch {}
+  }
+  if (typeof Zotero !== 'undefined' && Zotero.Notes && typeof Zotero.Notes.registerEditorInstance === 'function' && !Zotero.Notes.registerEditorInstance.__pgWrapped) {
+    const orig = Zotero.Notes.registerEditorInstance;
+    origRegisterEditorInstance = orig;
+    const wrapped = function (instance) {
+      const res = orig.apply(this, arguments);
+      attachEditorInstanceDoc(instance);
+      return res;
+    };
+    wrapped.__pgWrapped = true;
+    Zotero.Notes.registerEditorInstance = wrapped;
   }
   syncAllNoteEditorStyles(noteStyleEnabled);
 }

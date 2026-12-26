@@ -1,6 +1,6 @@
 # 阶段目标与验收清单
 
-[PG-010 Zotero 笔记编辑器原生样式增强与纯 HTML 修复（A+B）](docs/PG-010-zotero-note-editor-redesign.md) · 0.3.20 已完成 2 轮真机 Zotero 10 笔记编辑器截屏自审（含亮色宽/窄栏、纯 HTML 兜底与普通笔记隔离验证）、隔离 Zotero 10 全流程 E2E 并安全安装启用至日常 Zotero（本地交付，未公开发布）。
+[PG-010 Zotero 笔记编辑器原生样式增强与纯 HTML 修复（A+B）](docs/PG-010-zotero-note-editor-redesign.md) · 0.3.21 已补齐 `Zotero.Notes.registerEditorInstance` 钩子与全窗口 `<note-editor>` 扫描，真机验证与 Better Notes `3.3.6` 并存下主窗右侧栏复用编辑器实时生效并已安装启用至日常 Zotero（本地交付，未公开发布）。
 
 [PG-009 生成笔记出版级排版与阅读界面重塑](docs/PG-009-note-typography-and-ui-redesign.md) · 0.3.19 已升级并由 PG-010 修复 Zotero 10 表格 50/50 均分及补齐编辑器原生样式增强。
 

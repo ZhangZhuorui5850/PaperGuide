@@ -1,5 +1,15 @@
 # 版本记录
 
+## 0.3.21 · 2026-12-26（PG-010 复用编辑器挂载修复 · 本地版，未公开发布）
+
+修复 [PG-010](docs/PG-010-zotero-note-editor-redesign.md) `0.3.20` 在日常 Zotero 主窗口右侧栏及 Better Notes 复用 `<note-editor>` iframe 时未触发样式注入的问题：
+
+- **补齐三路编辑器挂载钩子（`src/bootstrap.js`）**：安全包装 `Zotero.Notes.registerEditorInstance`（停用/关闭时自动还原原始引用，与 Better Notes 和平共存），同时在启动与开关切换时遍历所有打开窗口中的既有 `<note-editor>` iframe（不再仅依赖 `document-element-inserted`），彻底覆盖主窗右侧栏、独立笔记窗、PDF 侧栏与 Better Notes 工作区。
+- **已验证（Better Notes 3.3.6 并存真机主窗右侧栏实测 + 离线回归 + 隔离 Zotero 10 全流程 E2E）**：
+  - 隔离 Zotero 10 同时启用 Better Notes `3.3.6` 与 PaperGuide `0.3.21`，实测在主窗口右侧栏选中 PaperGuide 笔记即刻生效（`tag=1`、`h2Bg=rgba(27, 69, 228, 0.085)`、`h2PadLeft=14px`、`liRadius=10px`），切换至普通手写笔记立即卸载（`tag=null`），切回立即恢复（`tag=1`）。
+  - `make build` 与隔离 Zotero 10 全流程 E2E 全部通过（`done`）。
+  - `dist/PaperGuide-0.3.21-dev.xpi` SHA-256：`749f58ae0909eff93e693dd41a14bf99cb73efc0a7855ea80498e2a2e4bbc428`，已备份 `0.3.20` 至 `.local/backup-0.3.20-pre-0.3.21/` 并安装启用至日常 Zotero（`0.3.21`、`active: true`、8 份用户 JSON 哈希零变动）。
+
 ## 0.3.20 · 2026-12-26（PG-010 本地版，未公开发布）
 
 完成 [PG-010](docs/PG-010-zotero-note-editor-redesign.md) 方案 A+B：彻底修复 Zotero 10 笔记编辑器真实渲染中的 2 列表格 50/50 均分与零间距拥挤问题，并新增可开关的 Zotero 10 笔记编辑器出版级样式增强，让用户直接在 Zotero 笔记里获得出版级视觉体验（不改动数据库 HTML、模型逻辑、缓存格式或提示词）：
