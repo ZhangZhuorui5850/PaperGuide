@@ -2034,7 +2034,7 @@ function figureAnswer(raw,f,model,sources = []) {
   add('本图不能证明',raw.limits);
   const sections = M().render.auditFigureSections(draft,sources,f.page);
   return {id:f.id,page:f.page,verified:true,caption:f.caption,anchor:f.caption,kind:'figure',
-    label:'Fig. '+f.id+' · 深入解读 · '+model,why:raw.question,sections,auditVersion:3,
+    label:'Fig. '+f.id+' · 深入解读 · '+model,why:raw.question,sections,auditVersion:4,
     reading:sections.map(s=>s.label+'：'+s.text).join('\n')};
 }
 

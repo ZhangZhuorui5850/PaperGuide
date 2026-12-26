@@ -1057,62 +1057,143 @@
     return [...lead,...body];
   }
 
+  // Read each panel with its own legend. Two named series allow an explicit
+  // outer/inner comparison to be read from either side, never as a merit score.
+  function panelComparisons(sections) {
+    const panels=[];
+    let panel;
+    for (const s of sections) {
+      if (s.label.startsWith('图中观察')) {
+        panel={text:s.text,legend:''};
+        panels.push(panel);
+      }
+      if (panel && s.label.startsWith('本面板色标')) panel.legend=s.text;
+    }
+    return panels.map(({text,legend})=>{
+      const aliases=new Map();
+      for (const m of legend.matchAll(/([红蓝橙绿紫黄黑灰]色)\s*(?:为|代表|对应|表示|[:：])\s*([a-z][\w-]*)/gi)) {
+        aliases.set(m[1],m[2].toLowerCase());
+      }
+      const series=new Set(aliases.values());
+      const reverseScale=/反向刻度|逆向归一|反向归一|越靠外.{0,6}越小/.test(text+legend);
+      const directions=new Map();
+      const normalize=t=>t.toLowerCase().replace(/元学习/g,'meta-learning')
+        .replace(/模型参数(?:量|数量|个数)?|参数量|参数数量|model parameters?\b/g,' model parameters ')
+        .replace(/平均时间/g,' avg. time ');
+      const subjectOf=t=>{
+        const name=normalize(t).match(/[红蓝橙绿紫黄黑灰]色|[a-z][\w-]*(?=\s*(?:pinn\b|轮廓|多边形|在|模型|适应|的|model parameters|macs\b))/i)?.[0];
+        return aliases.get(name)||name;
+      };
+      function record(axis,subject,inner) {
+        if (!directions.has(axis)) directions.set(axis,new Map());
+        const values=directions.get(axis);
+        if (values.has(subject) && values.get(subject)!==inner) values.set(subject,null);
+        else values.set(subject,inner);
+      }
+      for (const part of text.split(/[，。；]/)) {
+        if (/无法|不确定|并非|不能|没有|未能/.test(part)) continue;
+        const m=normalize(part).match(/^(.+?)(靠近中心|靠内|靠外|远离中心)/);
+        if (!m) continue;
+        const subject=subjectOf(m[1]);
+        if (!subject) continue;
+        const axes=m[1].split('比')[0].split('在').pop().replace(/轴上|方向|更|较/g,'')
+          .match(/[a-z][\w.-]*(?: +[a-z][\w.-]*)*|[\u4e00-\u9fff]+/g)||[];
+        const inner=/靠内|靠近/.test(m[2]);
+        for (const axis of axes) {
+          if (/^(?:和|与|及|均|上|也)$/.test(axis)) continue;
+          record(axis,subject,inner);
+          if (series.size===2 && series.has(subject)) {
+            for (const other of series) if (other!==subject) record(axis,other,!inner);
+          }
+        }
+      }
+      return {directions,subjectOf,normalize,reverseScale};
+    }).filter(p=>p.directions.size);
+  }
+
+  function directionConflict(sentence,previous,panels) {
+    for (const part of sentence.replace(/，并在/g,'并在').split(/[，。；]/)) {
+      if (/无法|不确定|并非|不能|没有|未能|不一定|是否|未必|并不|不代表|不意味着|未显示|反向刻度|逆向归一/.test(part)) continue;
+      const matches=[...part.matchAll(/靠近中心|靠内|靠外|远离中心|[更较](?:高|低|大|小|多|少)/g)];
+      if (matches.length!==1) continue;
+      const inner=/靠内|靠近|低|小|少/.test(matches[0][0]);
+      const conflicts=new Map();
+      for (const {directions,subjectOf,normalize,reverseScale} of panels) {
+        if (reverseScale && /[更较][高低大小多少]/.test(matches[0][0])) continue;
+        const subject=subjectOf(part) || (/其(?:在|优势|模型|参数|平均)/.test(part) && subjectOf(previous));
+        if (!subject) continue;
+        const body=normalize(part).split('并在').pop();
+        const words=' '+(body.match(/[a-z][\w.-]*/g)||[]).join(' ')+' ';
+        for (const [axis,values] of directions) {
+          if (!values.has(subject)) continue;
+          const present=/[a-z]/.test(axis) ? words.includes(' '+axis+' ') : body.includes(axis);
+          if (!present) continue;
+          const value=values.get(subject);
+          // Different panels can legitimately reverse the same comparison.
+          const mismatch=value===null ? null : value!==inner;
+          conflicts.set(axis,conflicts.has(axis) && conflicts.get(axis)!==mismatch ? null : mismatch);
+        }
+      }
+      for (const [axis,conflict] of conflicts) {
+        if (!conflict) continue;
+        // Only split a coordinated phrase if its other metric was checked
+        // independently. Otherwise withhold the clause, keeping the observation.
+        const pair=part.match(/(模型参数(?:量|数量|个数)?|参数量|model parameters?)\s*(?:和|与|及|、)\s*([a-z][\w-]*)\b/i);
+        if (axis==='model parameters' && pair && conflicts.get(pair[2].toLowerCase())===false &&
+            !/分别|两项|二者|均|都/.test(part) && !sentence.includes('并在')) {
+          const keep=/[一-鿿]$/.test(part.slice(0,pair.index)) ? ' '+pair[2] : pair[2];
+          return {axis,text:sentence.replace(part,part.replace(pair[0],keep))};
+        }
+        return {axis,text:''};
+      }
+    }
+    return '';
+  }
+
   // Compare explicit statements, never infer the direction from an axis name.
   function checkFigureClaims(sections,domain) {
     sections=sections.filter(s=>str(s?.label) && str(s.text));
     const observations = sections.filter(s=>s.label.startsWith('图中观察')).map(s=>s.text);
-    const legends = sections.filter(s=>s.label.startsWith('本面板色标')).map(s=>s.text).join('；');
-    const aliases = new Map();
-    for (const m of legends.matchAll(/([红蓝橙绿紫黄黑灰]色)\s*(?:为|代表|对应|表示|[:：])\s*([a-z][\w-]*)/gi)) {
-      aliases.set(m[1],m[2].toLowerCase());
-    }
-    const radial = text => {
-      const claims=[];
-      for (const part of text.replace(/，并在/g,'并在').split(/[，。；]/)) {
-        const match=part.match(/^(.+?)(?:更|较)?(靠近中心|靠内|靠外|远离中心)/);
-        if (!match || /无法|不确定|并非|不能|没有/.test(part)) continue;
-        const phrase=match[1].toLowerCase().replace(/元学习/g,'meta-learning');
-        const subject=phrase.match(/[红蓝橙绿紫黄黑灰]色|[a-z][\w-]*(?=\s*(?:pinn\b|轮廓|多边形|在))/i)?.[0];
-        if (!subject) continue;
-        const comparison=phrase.split('并在').pop();
-        const axes=(comparison===phrase ? phrase.slice(phrase.indexOf(subject)+subject.length) : comparison).replace(/^\s*pinn\b/,'')
-          .match(/[a-z][\w.-]*(?: +[a-z][\w.-]*)*|[\u4e00-\u9fff]+(?=轴)/g) || [];
-        for (const axis of axes) {
-          const key=axis.replace(/^(?:轮廓|多边形)?在/,'').trim();
-          if (key) claims.push({subject:aliases.get(subject)||subject,axis:key,inner:/靠内|靠近/.test(match[2])});
-        }
-      }
-      return claims;
-    };
-    const directions=observations.flatMap(radial);
+    const panels=panelComparisons(sections);
     const warnings=new Set(), result=[];
     const hasBoundaryAgreement=observations.some(t=>/(?:边界|外侧|四周).{0,18}(?:相同|一致|同样)|两图四周均/.test(t));
     for (const s of sections) {
-      if (/^(关键差异|本图能支持)/.test(s.label)) {
-        const text=s.text.split(/(?<=[。；！？])/).filter(sentence=>{
-          const conflict=radial(sentence).find(a=>directions.some(b=>
-            a.subject===b.subject && a.axis===b.axis && a.inner!==b.inner));
+      if (/^(阅读路径|关键差异|设计理由|推断|研究启发|关联图与公式|本图能支持|本图不能证明)/.test(s.label)) {
+        let previous='';
+        const text=s.text.split(/(?<=[。；！？])/).map(sentence=>{
+          const conflict=directionConflict(sentence,previous,panels);
+          previous=sentence.endsWith('；') ? sentence : '';
           if (conflict) {
-            const name=sentence.slice(sentence.toLowerCase().indexOf(conflict.axis),sentence.toLowerCase().indexOf(conflict.axis)+conflict.axis.length);
-            warnings.add('“'+(name||conflict.axis)+'”的径向比较与面板观察冲突，请按图例核对。');
-            return false;
+            const {axis}=conflict;
+            const name=axis==='model parameters' ? '模型参数' : axis==='macs' ? 'MACs' : axis;
+            warnings.add('“'+name+'”的比较与面板方向不一致，请核对图例和轴的定义。');
+            return conflict.text;
           }
-          if (hasBoundaryAgreement && /边界(?:条件|标记|符号)?(?:完全|彼此|互为)?(?:相反|不同)/.test(sentence)) {
+          if (hasBoundaryAgreement && !/无法|不能|未必|是否|不代表/.test(sentence) && /边界(?:条件|标记|符号)?(?:完全|彼此|互为)?(?:相反|不同)/.test(sentence)) {
             warnings.add('边界比较与面板观察不一致，请分别核对外侧标记和内部颜色。');
-            return false;
+            return '';
           }
-          return true;
-        }).join('');
+          return sentence;
+        }).join('').replace(/；$/,'。');
         if (text) result.push({...s,text});
       } else if (s.label.startsWith('图示范围') && rangeWarning(s.text,domain)) {
         result.push({label:'范围待核对',text:rangeWarning(s.text,domain)});
       } else result.push(s);
     }
-    if (!warnings.size && sections.some(s=>/雷达图|雷达轴/.test(s.text)) &&
+    const priorWarning=result.findIndex(s=>s.label==='结论待核对');
+    if (priorWarning<0 && !warnings.size && sections.some(s=>/雷达图|雷达轴/.test(s.text)) &&
         sections.some(s=>/靠内|靠外|靠近中心|远离中心/.test(s.text))) {
       result.unshift({label:'结论待核对',text:'雷达图的径向判断来自模型，未从像素独立核实。请按图例逐轴核对。'});
     }
-    if (warnings.size) result.unshift({label:'结论待核对',text:[...warnings].join('')+'已略去相关总结句。'});
+    if (warnings.size) {
+      const warning=[...warnings].join('')+'已略去冲突表述。';
+      if (priorWarning<0) result.unshift({label:'结论待核对',text:warning});
+      else {
+        const prior=result[priorWarning].text;
+        const sameAxis=/Model Parameters/i.test(prior) && warning.includes('“模型参数”');
+        result[priorWarning]={label:'结论待核对',text:sameAxis ? warning : prior+warning};
+      }
+    }
     if (domain && result.some(s=>s.label==='轴与刻度' && /横轴|纵轴|\b[xy]\b/i.test(s.text)) &&
         !result.some(s=>s.label==='范围待核对' || s.label==='正文计算域')) {
       result.push({label:'正文计算域',text:'第 '+domain.page+' 页 x ∈ ['+domain.x.join(', ')+
@@ -1448,8 +1529,8 @@
             let display = v;
             if (Array.isArray(v.sections)) {
               const sources = [{page:f.page,text:record.pageTexts[f.page-1]},...figureReferences(record.pageTexts,f)];
-              const checked = v.auditVersion>=3 ? v.sections :
-                v.auditVersion===2 ? checkFigureClaims(v.sections,figureDomain(sources)) :
+              const checked = v.auditVersion>=4 ? v.sections :
+                v.auditVersion>=2 ? checkFigureClaims(v.sections,figureDomain(sources)) :
                 auditFigureSections(v.sections,sources,f.page);
               display = {...v,sections:arrangeFigure(checked,record.pageTexts,f)};
             }

@@ -3088,6 +3088,32 @@ function figureRegression(c) {
   const continued = 'meta-learning PINN 的损失低于 baseline，并在 Energy 轴上更靠近中心；其他面板可见。';
   const note = read({panels:[radar],conclusion:continued});
   assert(note.includes('结论待核对') && !note.includes('更靠近中心') && note.includes('其他面板可见'));
+  const costs = {name:'雷达图',scale:'蓝色为 vanilla PINN，橙色为 meta-learning PINN',
+    observation:'蓝色多边形在 Avg. Time、Model Parameters 轴上比橙色多边形更靠外；橙色在 MACs 轴上更靠外。'};
+  const claims = {
+    panels:[costs],
+    contrast:'vanilla PINN 在 Model Parameters 和 MACs 轴上更靠近中心；右图有两个场。',
+    conclusion:'元学习 PINN 的损失低于 vanilla PINN；同时其模型参数和 MACs 指标更高。',
+    inference:'支持元学习 PINN 降低损失；雷达图还表明其优势伴随更高的模型参数和 MACs 指标。',
+    implication:'若关注时间，元学习适应策略可能更有效；但雷达图同时显示其在模型参数和 MACs 上更高，因此需权衡。'
+  };
+  const revised=read(claims);
+  assert(!revised.includes('模型参数和 MACs') && !revised.includes('Model Parameters 和 MACs'),revised);
+  for (const term of ['结论待核对','右图有两个场','其 MACs 指标更高','损失低于','降低损失','若关注时间','橙色在 MACs 轴上更靠外']) assert(revised.includes(term),term);
+  for (const field of ['design','inference','implication','connections','route','contrast','conclusion']) {
+    const wrong='元学习 PINN 的模型参数更多。';
+    assert(!read({panels:[costs],[field]:wrong}).includes(wrong),field);
+  }
+  for (const ok of ['元学习模型的参数量更少。','元学习 PINN 的 MACs 更高。','不能判断元学习模型参数更高。','蓝色在 Model Parameters 方向更靠外。','另一实验的模型参数更高。','元学习的模型参数并不更多。','模型参数和 MACs 等成本信息。']) {
+    assert(read({panels:[costs],conclusion:ok}).includes(ok),ok);
+  }
+  const reversed={...costs,observation:'橙色在 Model Parameters 轴上更靠外，蓝色在 MACs 轴上更靠外。'};
+  for (const panels of [[costs,reversed],[{...costs,scale:costs.scale+'；反向刻度'}]]) {
+    assert(read({panels,conclusion:'元学习模型参数更多。'}).includes('元学习模型参数更多'));
+  }
+  assert(read({panels:[reversed],conclusion:'元学习模型参数更多。'}).includes('元学习模型参数更多'));
+  assert(!read({panels:[reversed],conclusion:'元学习模型参数更少。'}).includes('元学习模型参数更少'));
+  assert(!read({panels:[{name:'场图',observation:'两侧边界标记相同。'}],implication:'边界条件相反。'}).includes('边界条件相反'));
   const boundary = read({panels:[{name:'左右',observation:'两图外侧标记相同。'}],
     contrast:'左右主色不同。边界条件相反。'});
   assert(boundary.includes('左右主色不同') && !boundary.includes('边界条件相反') && boundary.includes('结论待核对'));
@@ -3195,6 +3221,17 @@ async function runScenario20() {
   assert.equal(base.figureNotes,undefined);
   const html = await c.render(item,pdf,false,result,cfg.settings);
   for (const s of ['历史解读 v4','旧解读','逐图解读','original table','边界']) assert(html.includes(s),s);
+  const cached={...result.figureNotes['2'],auditVersion:3,sections:[
+    {label:'图中观察 · 资源',text:'蓝色在 Model Parameters 方向更靠外，橙色在 MACs 方向更靠外。'},
+    {label:'本面板色标或图例',text:'蓝色为 baseline，橙色为 variant'},
+    {label:'本图能支持',text:'variant 的参数量更多。其他结论保持。'},
+    {label:'研究启发（AI）',text:'variant 在模型参数和 MACs 上更高。'}
+  ]};
+  const before=JSON.stringify(cached);
+  const rechecked=await c.render(item,pdf,false,{...base,figureNotes:{2:cached}},cfg.settings);
+  assert(!rechecked.includes('参数量更多') && !rechecked.includes('模型参数和 MACs'));
+  assert(rechecked.includes('其他结论保持') && rechecked.includes('MACs 上更高'));
+  assert.equal(JSON.stringify(cached),before);
   const oldFigure = {...result.figureNotes['2'],sections:undefined,reading:'旧版逐图回答'};
   const legacy = await c.render(item,pdf,false,{...base,figureNotes:{2:oldFigure}},cfg.settings);
   assert(legacy.includes('旧版逐图回答'));
