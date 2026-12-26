@@ -51,6 +51,7 @@
     '嵌入关键原图=关闭',
     '手写区模板=精简',
     '导读详略=精选',
+    '笔记界面美化=开启',
     '本地缓存=开启',
     '任务历史=开启',
     '历史保留条数=30',
@@ -311,6 +312,17 @@
       historyRetentionDays = parsedDays;
     }
 
+    // Backward-compatible 0.3.20 Zotero note editor typography enhancement toggle
+    let noteStyleEnabledLabel = '开启';
+    if (Object.hasOwn(settings, '笔记界面美化') && settings['笔记界面美化'] !== '') {
+      if (!['开启', '关闭'].includes(settings['笔记界面美化'])) {
+        throw Error('设置缺失或无效 · 笔记界面美化');
+      }
+      noteStyleEnabledLabel = settings['笔记界面美化'];
+    } else {
+      settings['笔记界面美化'] = noteStyleEnabledLabel;
+    }
+
     if (settings['导读详略'] && !['精选', '完整'].includes(settings['导读详略'])) {
       throw Error('设置无效 · 导读详略');
     }
@@ -334,6 +346,7 @@
       paperType: PAPER_TYPE_TO_KEY[paperTypeLabel],
       embedCrops: embedCropsLabel === '开启',
       handsMode: handsModeLabel === '完整' ? 'full' : 'compact',
+      noteStyleEnabled: noteStyleEnabledLabel === '开启',
       promptVersion,
       historyEnabled: historyEnabledLabel === '开启',
       historyLimit,

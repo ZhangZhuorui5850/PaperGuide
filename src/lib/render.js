@@ -260,14 +260,14 @@
   }
 
   const hands = [
-    '<h2 style="color:#1f8a5b;">研究核心</h2><hr />\n' +
+    '<h2 style="color:#1f8a5b;">§ 研究核心</h2><hr />\n' +
     '<blockquote><p>初读先写一句话，再决定是否展开。</p></blockquote>\n' +
     '<h3>一句话总结</h3><p><em><span style="color:#6b788e;">谁用什么办法，解决了什么问题？</span></em></p>\n' +
     '<h3>研究问题</h3><p><em><span style="color:#6b788e;">已有方法卡在哪里？</span></em></p>\n' +
     '<h3>创新点</h3><p><em><span style="color:#6b788e;">最重要的改变是什么？</span></em></p>\n' +
     '<h3>不足</h3><p><em><span style="color:#6b788e;">哪项假设限制了结论？</span></em></p>\n' +
     '<h3>阅读决策</h3><p><em><span style="color:#6b788e;">是否精读？下次从哪一页继续？</span></em></p>\n' +
-    '<h2 style="color:#148299;">研究内容</h2><hr />\n' +
+    '<h2 style="color:#148299;">§ 研究内容</h2><hr />\n' +
     '<blockquote><p>把关键图表或标注拖到对应结论旁，保留原文位置。</p></blockquote>\n' +
     '<h3>方法</h3><p><em><span style="color:#6b788e;">输入 → 核心机制 → 输出</span></em></p>\n' +
     '<h3>关键公式</h3><p><em><span style="color:#6b788e;">公式号、变量含义、成立条件</span></em></p>\n' +
@@ -275,46 +275,46 @@
     '<h3>实验</h3><p><em><span style="color:#6b788e;">基线、控制变量与评价指标</span></em></p>\n' +
     '<h3>证据</h3><p><em><span style="color:#6b788e;">图表编号、关键数值和对照差异</span></em></p>\n' +
     '<h3>结论</h3><p><em><span style="color:#6b788e;">数据支持到哪一步？</span></em></p>\n' +
-    '<h2 style="color:#6356c7;">个人总结</h2><hr />\n' +
+    '<h2 style="color:#6356c7;">§ 个人总结</h2><hr />\n' +
     '<h3>重点记录</h3><p><em><span style="color:#6b788e;">我会引用或复用什么？</span></em></p>\n' +
     '<h3>待解决</h3><p><em><span style="color:#6b788e;">还有哪一点不信服？</span></em></p>\n' +
     '<h3>思考启发</h3><p><em><span style="color:#6b788e;">迁移到我的课题，需要改变哪些条件？</span></em></p>\n' +
     '<h3>下一步</h3><p><em><span style="color:#6b788e;">要看的文献或要做的实验</span></em></p>\n',
 
-    '<h2 style="color:#1f8a5b;">综述核心</h2><hr />\n' +
+    '<h2 style="color:#1f8a5b;">§ 综述核心</h2><hr />\n' +
     '<blockquote><p>先看范围、分类图和结论，再决定追哪条线索。</p></blockquote>\n' +
     '<h3>一句话定位</h3><p><em><span style="color:#6b788e;">这篇综述回答什么问题？</span></em></p>\n' +
     '<h3>覆盖范围</h3><p><em><span style="color:#6b788e;">研究对象、时间范围与纳入标准</span></em></p>\n' +
     '<h3>分类依据</h3><p><em><span style="color:#6b788e;">用什么维度划分路线？哪些工作跨类？</span></em></p>\n' +
-    '<h2 style="color:#148299;">技术路线与原始证据</h2><hr />\n' +
+    '<h2 style="color:#148299;">§ 技术路线与原始证据</h2><hr />\n' +
     '<blockquote><p>每条路线记一篇代表作。涉及性能数字时，回到原论文核对。</p></blockquote>\n' +
     '<h3>① 路线与代表作</h3><p><em><span style="color:#6b788e;">核心假设、适用场景、原文链接</span></em></p>\n' +
     '<h3>② 路线与代表作</h3><p><em><span style="color:#6b788e;">在哪些条件下更有优势？</span></em></p>\n' +
     '<h3>横向对比</h3><p><em><span style="color:#6b788e;">哪些指标可比？哪些结论相互冲突？</span></em></p>\n' +
     '<h3>研究空白</h3><p><em><span style="color:#6b788e;">作者指出的局限与我发现的遗漏</span></em></p>\n' +
-    '<h2 style="color:#6356c7;">个人总结</h2><hr />\n' +
+    '<h2 style="color:#6356c7;">§ 个人总结</h2><hr />\n' +
     '<h3>我的选题</h3><p><em><span style="color:#6b788e;">值得采用的分类或研究路线</span></em></p>\n' +
     '<h3>追读清单</h3><p><em><span style="color:#6b788e;">原始论文、理由、要核对的图表</span></em></p>\n' +
     '<h3>下一步</h3><p><em><span style="color:#6b788e;">最值得先验证的一个问题</span></em></p>\n'
   ];
 
   const compactHands = [
-    '<h2 style="color:#1f8a5b;">研究核心</h2><hr />\n' +
+    '<h2 style="color:#1f8a5b;">§ 研究核心</h2><hr />\n' +
     '<h3>一句话定位与问题</h3><p><em><span style="color:#6b788e;">谁用什么方法，解决了哪一关键瓶颈？</span></em></p>\n' +
     '<h3>创新、局限与阅读决策</h3><p><em><span style="color:#6b788e;">最值得记住的改变、关键前提假设，以及是否精读。</span></em></p>\n' +
-    '<h2 style="color:#148299;">研究内容</h2><hr />\n' +
+    '<h2 style="color:#148299;">§ 研究内容</h2><hr />\n' +
     '<h3>核心方法与关键公式</h3><p><em><span style="color:#6b788e;">输入 → 机制/公式编号 → 输出与成立条件。</span></em></p>\n' +
     '<h3>关键实验与证据摘录</h3><p><em><span style="color:#6b788e;">拖入或记录关键图表、对照基线与反例边界。</span></em></p>\n' +
-    '<h2 style="color:#6356c7;">个人总结</h2><hr />\n' +
+    '<h2 style="color:#6356c7;">§ 个人总结</h2><hr />\n' +
     '<h3>启发与疑问</h3><p><em><span style="color:#6b788e;">可复用的思路、尚未信服之处或迁移条件。</span></em></p>\n' +
     '<h3>下一步</h3><p><em><span style="color:#6b788e;">待追读的参考文献或待验证的实验。</span></em></p>\n',
 
-    '<h2 style="color:#1f8a5b;">综述核心</h2><hr />\n' +
+    '<h2 style="color:#1f8a5b;">§ 综述核心</h2><hr />\n' +
     '<h3>定位、范围与分类维度</h3><p><em><span style="color:#6b788e;">回答什么问题？覆盖范围与作者的分类依据是什么？</span></em></p>\n' +
-    '<h2 style="color:#148299;">技术路线与原始证据</h2><hr />\n' +
+    '<h2 style="color:#148299;">§ 技术路线与原始证据</h2><hr />\n' +
     '<h3>主流路线与横向对比</h3><p><em><span style="color:#6b788e;">代表作、核心假设、可比指标与结论冲突（关键数字回原文核对）。</span></em></p>\n' +
     '<h3>研究空白</h3><p><em><span style="color:#6b788e;">作者指出的局限与自己发现的遗漏。</span></em></p>\n' +
-    '<h2 style="color:#6356c7;">个人总结</h2><hr />\n' +
+    '<h2 style="color:#6356c7;">§ 个人总结</h2><hr />\n' +
     '<h3>追读清单与下一步</h3><p><em><span style="color:#6b788e;">值得采用的路线、必读原始论文与优先验证的问题。</span></em></p>\n'
   ];
 
@@ -682,7 +682,7 @@
     let leadHtml = '';
     let bodyHtml = '';
 
-    if (Array.isArray(item.sections) && item.sections.length) {
+      if (Array.isArray(item.sections) && item.sections.length) {
       if (hasWhy) leadHtml = wrapParagraphSafe(formatInline(item.why.trim()));
       const mainPoints = [];
       const detailPoints = [];
@@ -697,14 +697,14 @@
             section.label === '原文短引' ||
             section.label.startsWith('同页核对线索');
           const content = isLiteral ? esc(section.text) : formatInline(section.text);
-          const itemHtml = '<li>' + wrapParagraphSafe('<strong>' + esc(section.label) + '</strong>：' + content) + '</li>';
+          const itemHtml = wrapParagraphSafe('<strong>' + esc(section.label) + '</strong>：' + content);
           if (inDetail) detailPoints.push(itemHtml);
           else mainPoints.push(itemHtml);
         }
       }
-      if (mainPoints.length) bodyHtml += '<ul>' + mainPoints.join('') + '</ul>';
+      if (mainPoints.length) bodyHtml += mainPoints.join('');
       if (detailPoints.length) {
-        bodyHtml += '<p><strong>面板与原文详解</strong></p><ul>' + detailPoints.join('') + '</ul>';
+        bodyHtml += '<p><strong>面板与原文详解</strong></p>' + detailPoints.join('');
       }
     } else if (hasStructured) {
       if (hasWhy) {
@@ -717,17 +717,17 @@
       }
       const subItems = [];
       if (isMathKind) {
-        if (hasReading) subItems.push('<li>' + wrapParagraphSafe('<strong>变量与含义</strong>：' + formatInline(item.reading.trim())) + '</li>');
-        if (hasNumbers) subItems.push('<li>' + wrapParagraphSafe('<strong>条件与参数</strong>：' + formatInline(item.numbers.trim())) + '</li>');
-        if (hasSupports) subItems.push('<li>' + wrapParagraphSafe('<strong>作用与边界</strong>：' + formatInline(item.supports.trim())) + '</li>');
+        if (hasReading) subItems.push(wrapParagraphSafe('<strong>变量与含义</strong>：' + formatInline(item.reading.trim())));
+        if (hasNumbers) subItems.push(wrapParagraphSafe('<strong>条件与参数</strong>：' + formatInline(item.numbers.trim())));
+        if (hasSupports) subItems.push(wrapParagraphSafe('<strong>作用与边界</strong>：' + formatInline(item.supports.trim())));
       } else {
-        if (hasReading) subItems.push('<li>' + wrapParagraphSafe('<strong>读法</strong>：' + formatInline(item.reading.trim())) + '</li>');
+        if (hasReading) subItems.push(wrapParagraphSafe('<strong>读法</strong>：' + formatInline(item.reading.trim())));
         const note = tableRangeNote(item, options.pageTexts);
-        if (note) subItems.push('<li><p><strong style="color:#9a3412;">' + esc(note) + '</strong></p></li>');
-        if (hasNumbers) subItems.push('<li>' + wrapParagraphSafe('<strong>关键数据</strong>：' + formatInline(item.numbers.trim())) + '</li>');
-        if (hasSupports) subItems.push('<li>' + wrapParagraphSafe('<strong>结论与边界</strong>：' + formatInline(item.supports.trim())) + '</li>');
+        if (note) subItems.push('<p><strong style="color:#b45309;">' + esc(note) + '</strong></p>');
+        if (hasNumbers) subItems.push(wrapParagraphSafe('<strong>关键数据</strong>：' + formatInline(item.numbers.trim())));
+        if (hasSupports) subItems.push(wrapParagraphSafe('<strong>结论与边界</strong>：' + formatInline(item.supports.trim())));
       }
-      if (subItems.length) bodyHtml = '<ul>' + subItems.join('') + '</ul>';
+      if (subItems.length) bodyHtml = subItems.join('');
     } else if (hasWhy) {
       leadHtml = wrapParagraphSafe(formatInline(item.why.trim()));
     }
@@ -1547,18 +1547,13 @@
           .filter(t => !(compact && review && blocks.structure &&
             rows.some(row => Array.isArray(row) && row[0] === t.term)));
         if (on('关键术语') && terms.length) {
-          const tCell = 'border:1px solid rgba(124,98,198,0.2);padding:7px 10px;vertical-align:top;word-break:normal;overflow-wrap:break-word;';
-          blocks.terms = '<h3>关键术语与前置知识</h3><table style="width:100%;border-collapse:collapse;">' +
-            '<thead><tr>' +
-            '<th data-colwidth="180" style="' + tCell + 'background-color:rgba(124,98,198,0.14);text-align:left;">术语 / 概念</th>' +
-            '<th style="' + tCell + 'background-color:rgba(124,98,198,0.14);text-align:left;">核心含义</th>' +
-            '</tr></thead><tbody>' +
+          const tCell = 'border:1px solid rgba(124,98,198,0.18);padding:8px 12px;vertical-align:top;word-break:normal;overflow-wrap:break-word;';
+          blocks.terms = '<h3>关键术语与前置知识</h3><table style="width:100%;border-collapse:collapse;"><tbody>' +
             trimList(terms, 5).map((v, i) => {
-              const bg = i % 2 ? 'background-color:rgba(124,98,198,0.06);' : '';
-              return '<tr>' +
-                '<td data-colwidth="180" style="' + tCell + bg + '"><strong>' + formatInline(v.term.trim()) + '</strong></td>' +
-                '<td style="' + tCell + bg + '">' + formatInline(termMeaning(v).trim()) + '</td>' +
-                '</tr>';
+              const bg = i % 2 ? '' : 'background-color:rgba(124,98,198,0.075);';
+              return '<tr><td style="' + tCell + bg + '"><strong>' +
+                formatInline(v.term.trim()) + '</strong><br />' + formatInline(termMeaning(v).trim()) +
+                '</td></tr>';
             }).join('') +
             '</tbody></table>';
         }
@@ -1675,11 +1670,11 @@
           '<p style="font-size:12px;color:#6b788e;margin-top:14px;"><span style="color:#6b788e;"><em>' + esc(footerParts.join(' · ')) + '</em></span></p>'
         );
 
-        guide = '<h2 style="color:#3b6df0;">AI 阅读导引</h2><hr />' + sections.join('');
+        guide = '<h2 style="color:#2b59d9;">§ AI 阅读导引</h2><hr />' + sections.join('');
       }
     }
 
-    // Editorial Frontmatter: clean title, translated subtitle, 2-column Swiss metadata table, standalone abstract blockquote
+    // Editorial Frontmatter: clean title, translated subtitle, full-width single-column metadata card (never split 50/50 by Zotero), standalone abstract blockquote
     const allCreators = typeof topItem?.getCreators === 'function' ? topItem.getCreators() : [];
     const authors = allCreators.filter(c => c && (c.creatorType === 'author' || c.creatorTypeID === 1));
     const people = (authors.length ? authors : allCreators)
@@ -1696,15 +1691,15 @@
     }
 
     s += '<table style="width:100%;border-collapse:collapse;"><tbody>';
+    let metaRowIdx = 0;
     const addRow = (label, valueHtml, wrapMode) => {
       if (!valueHtml) return;
+      const rowBg = (++metaRowIdx % 2) ? 'background-color:rgba(128,142,175,0.09);' : '';
       const wrapStyle = wrapMode === 'anywhere'
         ? 'word-break:normal;overflow-wrap:anywhere;'
         : 'word-break:normal;overflow-wrap:break-word;';
-      s += '<tr>' +
-        '<td data-colwidth="76" style="background-color:rgba(128,142,175,0.11);padding:7px 10px;vertical-align:top;white-space:nowrap;"><strong>' + esc(label) + '</strong></td>' +
-        '<td style="padding:7px 12px;vertical-align:top;' + wrapStyle + '">' + valueHtml + '</td>' +
-        '</tr>';
+      s += '<tr><td style="' + rowBg + 'padding:7px 12px;vertical-align:top;' + wrapStyle + '">' +
+        '<strong>' + esc(label) + '</strong>　' + valueHtml + '</td></tr>';
     };
 
     if (people.length) {
@@ -1774,7 +1769,7 @@
     }
 
     const original = (zh && abs && zh !== abs)
-      ? '<h2 style="color:#6b788e;">摘要原文</h2><hr />' + renderParagraphs(abs, false)
+      ? '<h2 style="color:#6b788e;">§ 摘要原文</h2><hr />' + renderParagraphs(abs, false)
       : '';
 
     const handTemplates = settings['手写区模板'] === '完整' ? hands : compactHands;
@@ -1810,10 +1805,435 @@
     return '<div data-schema-version="9">' + s + '</div>';
   }
 
+  // Editorial stylesheet injected into Zotero 10's note-editor iframe when 笔记界面美化=开启.
+  // Strictly scoped to html[data-pg-note="1"] so non-PaperGuide user notes remain 100% untouched.
+  // Never mutates stored note HTML; adapts automatically to light/dark themes and narrow sidebars.
+  const NOTE_EDITOR_CSS = `
+/* PaperGuide Editorial Note Theme for Zotero 10 Note Editor */
+html[data-pg-note="1"] {
+  --pg-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --pg-font-serif: "New York", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif SC", "STSong", serif;
+  --pg-ink: #162033;
+  --pg-ink-heading: #0a163d;
+  --pg-ink-secondary: #4a556e;
+  --pg-ink-muted: #6c778e;
+  --pg-surface: #ffffff;
+  --pg-card: #faf9f5;
+  --pg-card-hover: #ffffff;
+  --pg-subtle: #f5f2ea;
+  --pg-parchment: #fdf7ea;
+  --pg-parchment-border: rgba(209, 143, 34, 0.34);
+  --pg-parchment-accent: #cf8a1d;
+  --pg-accent: #1b45e4;
+  --pg-accent-soft: rgba(27, 69, 228, 0.085);
+  --pg-accent-border: rgba(27, 69, 228, 0.22);
+  --pg-emerald: #136b4b;
+  --pg-emerald-soft: rgba(19, 107, 75, 0.09);
+  --pg-teal: #116273;
+  --pg-teal-soft: rgba(17, 98, 115, 0.09);
+  --pg-iris: #4d3780;
+  --pg-iris-soft: rgba(77, 55, 128, 0.085);
+  --pg-border: rgba(15, 25, 52, 0.1);
+  --pg-hairline: rgba(15, 25, 52, 0.06);
+  --pg-math-bg: #faf8f2;
+  --pg-shadow-card: 0 1px 2px rgba(10, 22, 61, 0.04), 0 4px 12px -6px rgba(10, 22, 61, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-pg-note="1"] {
+    --pg-ink: #e5eaf4;
+    --pg-ink-heading: #f5f7fc;
+    --pg-ink-secondary: #a8b3c9;
+    --pg-ink-muted: #8491a8;
+    --pg-surface: #1e2129;
+    --pg-card: #242833;
+    --pg-card-hover: #292e3b;
+    --pg-subtle: #262a35;
+    --pg-parchment: rgba(217, 145, 26, 0.1);
+    --pg-parchment-border: rgba(224, 162, 59, 0.32);
+    --pg-parchment-accent: #e5a93c;
+    --pg-accent: #7da2ff;
+    --pg-accent-soft: rgba(125, 162, 255, 0.14);
+    --pg-accent-border: rgba(125, 162, 255, 0.32);
+    --pg-emerald: #52c593;
+    --pg-emerald-soft: rgba(82, 197, 147, 0.12);
+    --pg-teal: #57bdd1;
+    --pg-teal-soft: rgba(87, 189, 209, 0.12);
+    --pg-iris: #b29df0;
+    --pg-iris-soft: rgba(178, 157, 240, 0.12);
+    --pg-border: rgba(255, 255, 255, 0.12);
+    --pg-hairline: rgba(255, 255, 255, 0.07);
+    --pg-math-bg: rgba(255, 255, 255, 0.04);
+    --pg-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.25);
+  }
+}
+
+html[data-pg-note="1"] .primary-editor {
+  font-family: var(--pg-font-sans);
+  color: var(--pg-ink);
+  line-height: 1.76;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Editorial Title Masthead with Origami Bookmark Gradient Ribbon */
+html[data-pg-note="1"] .primary-editor > h1:first-child {
+  font-family: var(--pg-font-serif);
+  font-size: 1.66em;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  color: var(--pg-ink-heading);
+  margin: 0 0 0.45em;
+  padding-top: 16px;
+  background: linear-gradient(90deg, #091c7a 0%, var(--pg-accent) 46%, #5d7ef7 76%, #f2d38c 100%) no-repeat 0 0 / 100% 3.5px;
+  border-radius: 2px 2px 0 0;
+  text-wrap: balance;
+}
+
+html[data-pg-note="1"] .primary-editor > h1:first-child + p {
+  font-size: 1.04em;
+  line-height: 1.56;
+  color: var(--pg-ink-secondary);
+  margin: 0 0 1.15em;
+  padding-bottom: 0.9em;
+  border-bottom: 1px solid var(--pg-border);
+}
+
+/* Frontmatter Card Table (full-width single-column, zero harsh #ccc gridlines) */
+html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type {
+  margin: 0.4em 0 1.25em;
+}
+
+html[data-pg-note="1"] .primary-editor .tableWrapper table {
+  border: 1px solid var(--pg-border);
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  width: 100%;
+  box-shadow: var(--pg-shadow-card);
+  background: var(--pg-surface);
+}
+
+html[data-pg-note="1"] .primary-editor .tableWrapper table td,
+html[data-pg-note="1"] .primary-editor .tableWrapper table th {
+  border: 0;
+  border-bottom: 1px solid var(--pg-hairline);
+  border-right: 1px solid var(--pg-hairline);
+  padding: 8px 13px;
+  line-height: 1.64;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+html[data-pg-note="1"] .primary-editor .tableWrapper table td:last-child,
+html[data-pg-note="1"] .primary-editor .tableWrapper table th:last-child {
+  border-right: 0;
+}
+
+html[data-pg-note="1"] .primary-editor .tableWrapper table tr:last-child td {
+  border-bottom: 0;
+}
+
+html[data-pg-note="1"] .primary-editor .tableWrapper table th {
+  background: var(--pg-subtle);
+  color: var(--pg-ink-heading);
+  font-weight: 700;
+  font-size: 0.92em;
+  border-bottom: 1px solid var(--pg-border);
+}
+
+html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type table td {
+  font-size: 0.94em;
+  padding: 7px 14px;
+}
+
+html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type table td strong:first-child {
+  color: var(--pg-ink-secondary);
+  font-size: 0.92em;
+  letter-spacing: 0.02em;
+}
+
+/* Prevent ProseMirror inherited cell background-color from creating double tint strips behind inline text */
+html[data-pg-note="1"] .primary-editor .tableWrapper table td span[style*="background-color"]:not([style*="217, 145, 26"]):not([style*="25, 135, 84"]):not([style*="115, 85, 200"]) {
+  background-color: transparent !important;
+}
+
+/* Standalone Editorial Abstract Callout */
+html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type + blockquote {
+  margin: 0.9em 0 1.6em;
+  padding: 13px 18px;
+  background: var(--pg-parchment);
+  border: 1px solid var(--pg-parchment-border);
+  border-left: 3.5px solid var(--pg-parchment-accent);
+  border-radius: 10px;
+  box-shadow: var(--pg-shadow-card);
+  color: var(--pg-ink);
+}
+
+html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type + blockquote > p:first-child {
+  margin: 0 0 0.45em;
+  font-size: 0.9em;
+  letter-spacing: 0.03em;
+}
+
+html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type + blockquote > p:first-child strong {
+  color: var(--pg-parchment-accent);
+}
+
+html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type + blockquote > p:last-child {
+  margin-bottom: 0;
+}
+
+/* Standard Blockquotes (Background / Flow / Tips) */
+html[data-pg-note="1"] .primary-editor blockquote {
+  margin: 1em 0 1.25em;
+  padding: 11px 16px;
+  border-left: 3px solid var(--pg-iris);
+  background: var(--pg-iris-soft);
+  border-radius: 0 9px 9px 0;
+}
+
+html[data-pg-note="1"] .primary-editor blockquote > p:first-child { margin-top: 0; }
+html[data-pg-note="1"] .primary-editor blockquote > p:last-child { margin-bottom: 0; }
+
+/* Major Section Headings (h2) — Distinct Authoritative Banner (override Zotero's padding-left:0!important) */
+html[data-pg-note="1"] .primary-editor > h2:not([data-indent]) {
+  font-size: 1.22em;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+  line-height: 1.38;
+  margin: 1.9em 0 0.85em;
+  padding: 9px 14px !important;
+  border-radius: 9px;
+  border-left: 3.5px solid var(--pg-accent);
+  background: var(--pg-accent-soft);
+  color: var(--pg-ink-heading);
+}
+
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="31, 138, 91"]),
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="#1f8a5b"]) {
+  border-left-color: var(--pg-emerald);
+  background: var(--pg-emerald-soft);
+}
+
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="20, 130, 153"]),
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="#148299"]) {
+  border-left-color: var(--pg-teal);
+  background: var(--pg-teal-soft);
+}
+
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="99, 86, 199"]),
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="#6356c7"]) {
+  border-left-color: var(--pg-iris);
+  background: var(--pg-iris-soft);
+}
+
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="107, 120, 142"]),
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="#6b788e"]) {
+  border-left-color: var(--pg-ink-muted);
+  background: var(--pg-subtle);
+}
+
+html[data-pg-note="1"] .primary-editor > h2 + hr {
+  display: none;
+}
+
+/* Subsection Headings (h3) — Clear Step Above Body Text with Crisp Left Breathing Space */
+html[data-pg-note="1"] .primary-editor > h3:not([data-indent]) {
+  font-size: 1.07em;
+  font-weight: 700;
+  line-height: 1.42;
+  color: var(--pg-ink-heading);
+  margin: 1.55em 0 0.7em;
+  padding: 2px 0 7px 12px !important;
+  border-left: 3px solid var(--pg-accent);
+  border-bottom: 1px solid var(--pg-hairline);
+}
+
+/* Atelier Margin Notes: Dashed Editorial Prompt Boxes inside Handwritten Sections */
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="31, 138, 91"]) ~ h3:not([data-indent]) {
+  border-left-color: var(--pg-emerald);
+  border-bottom: 0;
+  margin-top: 1.25em;
+  margin-bottom: 0.4em;
+  padding-bottom: 2px !important;
+}
+
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="31, 138, 91"]) ~ h3 + p:not([data-indent]):has(> em) {
+  padding: 10px 14px !important;
+  margin: 0 0 0.9em;
+  background: var(--pg-card);
+  border: 1px dashed var(--pg-border);
+  border-radius: 8px;
+  font-size: 0.94em;
+}
+
+html[data-pg-note="1"] .primary-editor > h2:has(span[style*="107, 120, 142"]) ~ p {
+  padding: 0 !important;
+  background: transparent;
+  border: 0;
+}
+
+/* Body Paragraphs & Breathing Rhythm */
+html[data-pg-note="1"] .primary-editor > p {
+  line-height: 1.76;
+  margin: 0.6em 0;
+}
+
+/* Exhibit Cards for Ordered Lists (Visuals, Figures, Reading Route, Questions) */
+html[data-pg-note="1"] .primary-editor > ol {
+  padding-left: 1.65rem;
+  margin: 0.65em 0 1.25em;
+}
+
+html[data-pg-note="1"] .primary-editor > ol > li {
+  margin: 0.75em 0;
+  padding: 12px 15px;
+  background: var(--pg-card);
+  border: 1px solid var(--pg-border);
+  border-radius: 10px;
+  box-shadow: var(--pg-shadow-card);
+  line-height: 1.72;
+}
+
+html[data-pg-note="1"] .primary-editor > ol > li > p {
+  margin: 0.42em 0;
+  line-height: 1.72;
+}
+
+html[data-pg-note="1"] .primary-editor > ol > li > p:first-child {
+  margin-top: 0;
+  padding-bottom: 0.5em;
+  margin-bottom: 0.55em;
+  border-bottom: 1px solid var(--pg-hairline);
+}
+
+html[data-pg-note="1"] .primary-editor > ol > li > p:only-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
+html[data-pg-note="1"] .primary-editor > ol > li > p:last-child {
+  margin-bottom: 0;
+}
+
+/* Unordered Lists (Features, Limits, Missing Figures) */
+html[data-pg-note="1"] .primary-editor > ul {
+  padding-left: 1.5rem;
+  margin: 0.55em 0 1.1em;
+}
+
+html[data-pg-note="1"] .primary-editor > ul > li {
+  margin: 0.42em 0;
+  line-height: 1.74;
+}
+
+html[data-pg-note="1"] .primary-editor > ul > li > p {
+  margin: 0.25em 0;
+}
+
+/* Math Presentation Stage (Zotero 10 uses <math-display> NodeView at runtime) */
+html[data-pg-note="1"] .primary-editor math-display,
+html[data-pg-note="1"] .primary-editor pre.math {
+  display: block;
+  background: var(--pg-math-bg);
+  border: 1px solid var(--pg-border);
+  border-radius: 9px;
+  padding: 12px 16px;
+  margin: 0.7em 0 0.85em;
+  text-align: center;
+  overflow-x: auto;
+}
+
+html[data-pg-note="1"] .primary-editor math-display .katex-display {
+  margin: 0.15em 0;
+}
+
+/* Native Kind Badges (<code>) */
+html[data-pg-note="1"] .primary-editor p code {
+  font-family: var(--pg-font-sans);
+  font-size: 0.82em;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--pg-subtle);
+  color: var(--pg-ink-heading);
+  border: 1px solid var(--pg-border);
+  vertical-align: 1px;
+}
+
+/* PDF Jump Pills */
+html[data-pg-note="1"] .primary-editor a[href^="zotero://open-pdf/"] {
+  display: inline-block;
+  font-size: 0.86em;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--pg-accent);
+  background: var(--pg-accent-soft);
+  border: 1px solid var(--pg-accent-border);
+  border-radius: 5px;
+  padding: 0 7px;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type a[href^="zotero://open-pdf/"] {
+  display: inline;
+  font-size: inherit;
+  font-weight: 500;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Epistemic Evidence Badges */
+html[data-pg-note="1"] .primary-editor span[style*="217, 145, 26"],
+html[data-pg-note="1"] .primary-editor span[style*="217,145,26"],
+html[data-pg-note="1"] .primary-editor span[style*="25, 135, 84"],
+html[data-pg-note="1"] .primary-editor span[style*="25,135,84"],
+html[data-pg-note="1"] .primary-editor span[style*="115, 85, 200"],
+html[data-pg-note="1"] .primary-editor span[style*="115,85,200"] {
+  display: inline-block;
+  border-radius: 5px;
+  padding: 0 6px;
+  font-size: 0.86em;
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: 1px;
+  margin-right: 2px;
+}
+
+/* Narrow Zotero Sidebar Responsive Polish */
+@media (max-width: 480px) {
+  html[data-pg-note="1"] .primary-editor > h1:first-child {
+    font-size: 1.38em;
+  }
+
+  html[data-pg-note="1"] .primary-editor > ol {
+    padding-left: 1.25rem;
+  }
+
+  html[data-pg-note="1"] .primary-editor > ol > li {
+    padding: 10px 11px;
+  }
+
+  html[data-pg-note="1"] .primary-editor > .tableWrapper:first-of-type + blockquote {
+    padding: 11px 13px;
+  }
+}
+`;
+
   const api = {
     hands,
     compactHands,
     PAPER_TYPE_LABELS,
+    NOTE_EDITOR_CSS,
     renderTargetLinks,
     renderStructure,
     figureReferences,

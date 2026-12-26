@@ -342,12 +342,13 @@ async function testFullV2PaperNote() {
   assert(html.includes('<code>数值计算</code> 提出'), 'paperType badge must use <code> followed by an explicit ASCII space');
   assert(html.includes('<code>公式</code> <a href='), 'equation kindBadge must use <code> followed by an explicit ASCII space');
   assert(html.includes('<code>图</code> <a href='), 'figure kindBadge must use <code> followed by an explicit ASCII space');
-  // PG-009: Zotero ProseMirror native editorial structure checks (no fluorescent h1/h2 bg, 2-col frontmatter, standalone abstract blockquote, nested visual sub-lists, 2-col dictionary terms)
+  // PG-010: Zotero ProseMirror native editorial structure checks (no fluorescent h1/h2 bg, full-width single-col frontmatter never split 50/50, standalone abstract blockquote, clean paragraph visual items without nested bullet clutter, full-width dictionary terms, NOTE_EDITOR_CSS exported)
   assert(!/<h[12][^>]*background-color/i.test(html), 'h1/h2 must NOT emit background-color that degrades into tight highlighter strips in Zotero');
-  assert(html.includes('data-colwidth="76"'), '2-column frontmatter table must declare data-colwidth for Zotero ProseMirror');
+  assert(!html.includes('data-colwidth="76"'), 'frontmatter table must be single-column full-width so Zotero 10 never splits it 50/50');
   assert(html.includes('</tbody></table><blockquote><p><strong>中文摘要</strong>'), 'abstract must render as standalone editorial blockquote immediately after frontmatter table');
-  assert(html.includes('<ul><li><p><strong>变量与含义</strong>：'), 'structured visual details must render as clean nested <ul> items instead of <br /> wall');
-  assert(html.includes('<th data-colwidth="180"'), 'terminology table must render as 2-column dictionary table');
+  assert(html.includes('<p><strong>变量与含义</strong>：'), 'structured visual details must render as clean standalone <p> items without nested hollow bullets');
+  assert(!html.includes('<ul><li><p><strong>变量与含义</strong>：'), 'structured visual details must not wrap sub-items in nested <ul>');
+  assert(typeof Render.NOTE_EDITOR_CSS === 'string' && Render.NOTE_EDITOR_CSS.includes('html[data-pg-note="1"]') && Render.NOTE_EDITOR_CSS.includes('prefers-color-scheme: dark') && Render.NOTE_EDITOR_CSS.includes('math-display'), 'NOTE_EDITOR_CSS must export scoped light/dark Zotero 10 editor theme');
 
   // Embedded crop appears ONLY for verified visual when 嵌入关键原图=开启
   assert(html.includes('src="' + VALID_TINY_PNG_URI + '"'), 'verified visual with clip should render img');
@@ -373,10 +374,10 @@ async function testFullV2PaperNote() {
   // Multi-line limits rendered as <ul>
   assert(html.includes('<h3>局限与边界条件</h3><ul><li><p>高维时空域配点计算开销随维度迅速上升</p></li>'), 'multi-line limits should render as <ul>');
 
-  // Narrow-sidebar typography: overflow-wrap:anywhere ONLY on 直达 value cell
+  // Narrow-sidebar typography: overflow-wrap:anywhere ONLY on 直达 cell
   const anywhereCount = (html.match(/overflow-wrap:anywhere/g) || []).length;
   assert.equal(anywhereCount, 1, 'overflow-wrap:anywhere should only be on the link cell');
-  assert(html.includes('<strong>直达</strong></td><td style="padding:7px 12px;vertical-align:top;word-break:normal;overflow-wrap:anywhere;">'), '直达 value cell should have overflow-wrap:anywhere');
+  assert(html.includes('overflow-wrap:anywhere;"><strong>直达</strong>'), '直达 cell should have overflow-wrap:anywhere');
   assert(html.includes('word-break:normal;overflow-wrap:break-word;'), 'metadata cells should use break-word');
 
   // Footer notices
@@ -385,7 +386,7 @@ async function testFullV2PaperNote() {
   assert(html.includes('页码链接仅表示原文位置匹配，推导与结论请回原文核对'), 'honesty disclaimer should appear in footer');
 
   // Original abstract preserved at bottom as independent <h2> (sibling of 个人总结, not nested under it)
-  assert(html.includes('<h2 style="color:#6b788e;">摘要原文</h2><hr />'), 'original abstract must be promoted to independent <h2>');
+  assert(html.includes('<h2 style="color:#6b788e;">§ 摘要原文</h2><hr />'), 'original abstract must be promoted to independent <h2>');
   assert(!html.includes('<h3>摘要原文</h3>'), 'original abstract must no longer be <h3>');
   assert(html.indexOf('摘要原文') > html.indexOf('研究核心'), 'original abstract should be at the bottom');
 

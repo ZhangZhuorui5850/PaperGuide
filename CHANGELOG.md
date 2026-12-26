@@ -1,5 +1,27 @@
 # 版本记录
 
+## 0.3.20 · 2026-12-26（PG-010 本地版，未公开发布）
+
+完成 [PG-010](docs/PG-010-zotero-note-editor-redesign.md) 方案 A+B：彻底修复 Zotero 10 笔记编辑器真实渲染中的 2 列表格 50/50 均分与零间距拥挤问题，并新增可开关的 Zotero 10 笔记编辑器出版级样式增强，让用户直接在 Zotero 笔记里获得出版级视觉体验（不改动数据库 HTML、模型逻辑、缓存格式或提示词）：
+
+### 用户可见变化
+- **方案 A · 纯 HTML 兜底修复（`src/lib/render.js`）**：扉页元信息表与关键术语表回归满宽单列卡片结构，彻底解决 Zotero 10 忽略 `data-colwidth` 导致的半屏空白问题；重点图表/公式与逐图解读移除嵌套空心圆点 `<ul>`，改为清爽独立段落 `<p>`；大节标题增加克制统一的印刷节标 `§ ` 恢复无样式环境下的章节锚点。
+- **方案 B · Zotero 10 笔记编辑器原生出版级美化（`src/lib/render.js`、`src/bootstrap.js`、`src/lib/prompts.js`）**：
+  - 自动识别并在 Zotero 10 主窗右侧栏、独立笔记窗与 PDF 阅读器侧栏中为 PaperGuide 笔记（含历史旧笔记）实时注入出版级样式，**普通用户手写笔记 100% 不受影响**；绝不改写笔记数据库内容或干扰光标/撤销栈。
+  - 在 Zotero 笔记编辑器内直接呈现：折纸书签渐变发丝顶饰带、学术衬线大标题、去 `#ccc` 灰框圆角扉页卡片（修复英文单词断字与单元格叠色）、暖羊皮纸左琥珀竖线独立摘要卡、拉开字阶的 `h2`/`h3` 节带（覆盖 Zotero `padding-left:0!important`）、展板卡片化的图表/公式/阅读路线列表、温润纸面 `<math-display>` KaTeX 公式舞台、钴蓝 PDF 跳转胶囊与虚线稿纸感手写区；原生适配亮色/深色模式与窄侧栏。
+  - 设置新增向下兼容开关 `笔记界面美化=开启`（默认开启，可随时改为 `关闭` 实时生效无需重启）。
+
+### 兼容性与验证范围
+- **设置与缓存兼容**：100% 兼容旧版 `settings.json`、`index.json`、`history.json` 与全部已有缓存及历史已保存子笔记。
+- **已验证（真实 Zotero 10 笔记编辑器 2 轮截屏自审 + 离线自动化 + 隔离 Zotero 10 全流程实测，0 外部 API 请求）**：
+  - 真实隔离 Zotero 10 笔记编辑器 2x Retina 截屏验证宽屏顶/中/底、430px 窄侧栏、热关闭美化纯 HTML 兜底态及普通用户笔记零误伤（`data-pg-note=null`）。
+  - `make build` 全绿通过（Node 24 全套单测 + 20 场景 `workflow-test.cjs` + 8 项 `update-manifest-test.py` + `window.xhtml` XML 校验 + 17 文件白名单逐字节比对）。
+  - 隔离 Zotero 10 真机全流程通过（`done`：`anchors [5,7,3,[5,6],5,10,15,null]`、`editor math=4 image=900x415`、`pg002-preview-katex ok count=9 display=2 size=97x21 btnBg=rgb(255, 255, 255)`、`pg005-nonmodal-confirm ok httpCalls=1`）。
+- **安装包摘要、日常库状态与回滚路径**：
+  - `dist/PaperGuide-0.3.20-dev.xpi` SHA-256：`7b5a73f931a6f999d036f5f00d6b94a485419c8895124a31fcdd4e4cb6607168`。
+  - **已安装并启用至本机日常 Zotero 10**（`0.3.20`，`active: true`，8 份用户 JSON 哈希零变动）。
+  - 旧版 `0.3.19` XPI 与扩展索引已备份至 `.local/backup-0.3.19-pre-0.3.20/`，随时可安全回滚。
+
 ## 0.3.19 · 2026-12-26（PG-009 本地版，未公开发布）
 
 完成 [PG-009](docs/PG-009-note-typography-and-ui-redesign.md) 生成笔记本身与阅读界面的双端协同出版级重塑，不改动模型逻辑、缓存格式、提示词、隐私边界或 Zotero 笔记 schema v9 兼容（旧缓存点「离线重排」0 联网即生效）：

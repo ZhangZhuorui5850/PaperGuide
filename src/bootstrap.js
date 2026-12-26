@@ -22,6 +22,9 @@ var activeRunPromise = null;
 var notificationHook = null;
 var pendingConfirm = null;
 var modalPromptOpen = false;
+var noteStyleEnabled = true;
+var noteStyleObserverRegistered = false;
+const noteStyleDocs = new Map();
 const inFlightCancellers = new Set();
 const recordedHistoryIds = new Set();
 
@@ -407,12 +410,183 @@ const quitObserver = {
 function install() {}
 function uninstall() {}
 
+function isPaperGuideNoteDOM(editorEl) {
+  if (!editorEl) return false;
+  const text = String(editorEl.textContent || '');
+  if (!text || text.length < 24) return false;
+  if (text.includes('PaperGuide ·') || text.includes('AI 阅读导引')) return true;
+  const firstTable = editorEl.querySelector('.tableWrapper table, table');
+  if (!firstTable) return false;
+  const tblText = String(firstTable.textContent || '');
+  const hasMeta = (tblText.includes('直达') || tblText.includes('建卡') || tblText.includes('作者')) &&
+    Boolean(firstTable.querySelector('a[href^="zotero://"]'));
+  if (!hasMeta) return false;
+  return text.includes('研究核心') || text.includes('综述核心') || text.includes('个人总结');
+}
+
+function updateNoteDocTag(doc) {
+  try {
+    if (!doc || !doc.documentElement) return;
+    if (!noteStyleEnabled) {
+      doc.documentElement.removeAttribute('data-pg-note');
+      return;
+    }
+    const editor = doc.querySelector('.primary-editor');
+    if (isPaperGuideNoteDOM(editor)) {
+      doc.documentElement.setAttribute('data-pg-note', '1');
+    } else {
+      doc.documentElement.removeAttribute('data-pg-note');
+    }
+  } catch {}
+}
+
+function ensureNoteStyleSheet(doc) {
+  try {
+    if (!doc || !doc.documentElement) return;
+    const css = M().render?.NOTE_EDITOR_CSS || '';
+    const existing = doc.getElementById('pg-note-editor-style');
+    if (!noteStyleEnabled || !css) {
+      if (existing) existing.remove();
+      doc.documentElement.removeAttribute('data-pg-note');
+      return;
+    }
+    if (!existing) {
+      const styleEl = doc.createElementNS(XHTML_NS, 'style');
+      styleEl.id = 'pg-note-editor-style';
+      styleEl.textContent = css;
+      (doc.head || doc.documentElement).appendChild(styleEl);
+    } else if (existing.textContent !== css) {
+      existing.textContent = css;
+    }
+  } catch {}
+}
+
+function detachNoteEditorDoc(doc) {
+  const entry = noteStyleDocs.get(doc);
+  if (entry) {
+    try { entry.observer?.disconnect?.(); } catch {}
+    try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+    noteStyleDocs.delete(doc);
+  }
+  try {
+    doc?.getElementById?.('pg-note-editor-style')?.remove();
+    doc?.documentElement?.removeAttribute?.('data-pg-note');
+  } catch {}
+}
+
+function attachNoteEditorDocument(doc) {
+  if (!doc || closed) return;
+  try {
+    const href = String(doc.URL || doc.location?.href || '');
+    if (!href.startsWith(NOTE_EDITOR_URL)) return;
+    const frameEl = doc.defaultView?.frameElement;
+    if (frameEl && frameEl.getAttribute?.('data-pg-katex-host') === '1') return;
+    if (!noteStyleEnabled) {
+      detachNoteEditorDoc(doc);
+      return;
+    }
+    ensureNoteStyleSheet(doc);
+    updateNoteDocTag(doc);
+    if (noteStyleDocs.has(doc)) return;
+
+    const entry = { observer: null, timer: null };
+    const scheduleUpdate = () => {
+      if (entry.timer) return;
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        if (closed || !noteStyleEnabled) return;
+        ensureNoteStyleSheet(doc);
+        updateNoteDocTag(doc);
+      }, 40);
+    };
+    const mountObserver = () => {
+      if (closed || !noteStyleEnabled) return;
+      ensureNoteStyleSheet(doc);
+      updateNoteDocTag(doc);
+      const MO = doc.defaultView?.MutationObserver || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
+      const target = doc.body || doc.documentElement;
+      if (!MO || !target) return;
+      try { entry.observer?.disconnect?.(); } catch {}
+      const obs = new MO(scheduleUpdate);
+      obs.observe(target, { childList: true, subtree: true });
+      entry.observer = obs;
+    };
+    noteStyleDocs.set(doc, entry);
+    mountObserver();
+    doc.defaultView?.addEventListener?.('unload', () => detachNoteEditorDoc(doc), { once: true });
+    if (doc.readyState !== 'complete') {
+      doc.addEventListener?.('DOMContentLoaded', mountObserver, { once: true });
+      doc.defaultView?.addEventListener?.('load', mountObserver, { once: true });
+    }
+  } catch {}
+}
+
+const noteStyleDocObserver = {
+  observe(subject, topic) {
+    if (topic !== 'document-element-inserted' || closed) return;
+    attachNoteEditorDocument(subject);
+  },
+};
+
+function syncAllNoteEditorStyles(enabled) {
+  noteStyleEnabled = Boolean(enabled);
+  const docs = new Set(noteStyleDocs.keys());
+  try {
+    const instances = Zotero?.Notes?._editorInstances;
+    if (Array.isArray(instances)) {
+      for (const inst of instances) {
+        const d = inst?._iframeWindow?.document;
+        if (d) docs.add(d);
+      }
+    }
+  } catch {}
+  for (const d of docs) {
+    if (noteStyleEnabled) attachNoteEditorDocument(d);
+    else detachNoteEditorDoc(d);
+  }
+}
+
+function teardownNoteEditorStyles() {
+  if (typeof Services !== 'undefined' && Services.obs && noteStyleObserverRegistered) {
+    try {
+      Services.obs.removeObserver(noteStyleDocObserver, 'document-element-inserted');
+    } catch {}
+    noteStyleObserverRegistered = false;
+  }
+  for (const d of [...noteStyleDocs.keys()]) {
+    detachNoteEditorDoc(d);
+  }
+}
+
+async function initNoteEditorStyles() {
+  try {
+    const settingsPath = join('settings.json');
+    if (typeof IOUtils !== 'undefined' && await IOUtils.exists(settingsPath)) {
+      const stored = await read(settingsPath);
+      if (stored && str(stored.raw)) {
+        const cfg = config(stored.raw, false);
+        noteStyleEnabled = cfg.noteStyleEnabled !== false;
+      }
+    }
+  } catch {
+    noteStyleEnabled = true;
+  }
+  if (typeof Services !== 'undefined' && Services.obs && !noteStyleObserverRegistered) {
+    try {
+      Services.obs.addObserver(noteStyleDocObserver, 'document-element-inserted');
+      noteStyleObserverRegistered = true;
+    } catch {}
+  }
+  syncAllNoteEditorStyles(noteStyleEnabled);
+}
+
 async function startup({ rootURI }) {
   closed = false;
   appQuitting = false;
   loadModules(rootURI);
   await Zotero.initializationPromise;
   await recoverInterruptedTask().catch(() => null);
+  await initNoteEditorStyles().catch(() => null);
 
   if (typeof Services !== 'undefined' && Services.obs && !quitObserverRegistered) {
     for (const topic of QUIT_TOPICS) {
@@ -488,6 +662,7 @@ async function startup({ rootURI }) {
 function shutdown() {
   closed = true;
   resolvePendingConfirm(false);
+  teardownNoteEditorStyles();
   if (typeof Services !== 'undefined' && Services.obs && quitObserverRegistered) {
     for (const topic of QUIT_TOPICS) {
       try {
@@ -1337,6 +1512,7 @@ function createPreviewMathRenderer(w) {
       try {
         const f = w.document.createElementNS(XUL_NS, 'iframe');
         f.setAttribute('type', 'content');
+        f.setAttribute('data-pg-katex-host', '1');
         f.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
         w.document.body.appendChild(f);
         iframe = f;
@@ -3567,7 +3743,9 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       const tag = el.tagName.toLowerCase();
       if (tag === 'h2') {
         h2Index++;
-        const titleText = (el.textContent || '').trim();
+        const rawTitle = (el.textContent || '').trim();
+        const titleText = rawTitle.replace(/^§\s*/, '');
+        if (rawTitle !== titleText) el.textContent = titleText;
         el.dataset.pgSectionIndex = String(h2Index).padStart(2, '0');
         if (/^(研究核心|综述核心|研究内容|技术路线与原始证据|个人总结)$/.test(titleText)) {
           inHandSection = true;
@@ -3779,7 +3957,9 @@ async function setup(w, item, picked, action, setupOpts = {}) {
       }
       range.setEnd(li, li.childNodes.length);
       const extracted = range.extractContents();
-      const itemCount = extracted.querySelectorAll ? extracted.querySelectorAll('li').length : 0;
+      const liCount = extracted.querySelectorAll ? extracted.querySelectorAll('li').length : 0;
+      const pCount = extracted.querySelectorAll ? extracted.querySelectorAll('p').length : 0;
+      const itemCount = liCount || pCount;
       const details = d.createElementNS(XHTML_NS, 'details');
       const summary = d.createElementNS(XHTML_NS, 'summary');
       summary.textContent = itemCount > 0 ? ('面板与原文详解 · ' + itemCount + ' 项') : '面板与原文详解';
@@ -4557,10 +4737,11 @@ async function setup(w, item, picked, action, setupOpts = {}) {
     if (/(sk-[\w-]{12,}|AIza[\w-]{20,}|api[_ -]?key\s*[=:])/i.test(text)) {
       throw Error('规则中疑似包含密钥。请使用设置密钥按钮。');
     }
-    config(text, false);
+    const savedCfg = config(text, false);
     config(text, true);
     await write(settingsFile, { raw: text });
     raw = text;
+    syncAllNoteEditorStyles(savedCfg.noteStyleEnabled !== false);
     refreshMigrationBanner(raw);
     if (item) {
       setMode(false);

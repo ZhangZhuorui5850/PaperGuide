@@ -1214,7 +1214,7 @@ small {
   color: var(--ink-secondary);
 }
 
-/* Two-Column Swiss Frontmatter Grid */
+/* Full-Width Swiss Frontmatter Card (single-column HTML, aligned editorial label column) */
 #preview table.pg-frontmatter,
 #preview > table:first-of-type {
   width: 100%;
@@ -1229,34 +1229,32 @@ small {
 
 #preview table.pg-frontmatter td,
 #preview > table:first-of-type td {
-  padding: 9px 14px !important;
+  padding: 9px 16px !important;
   font-size: 13.5px;
-  line-height: 1.62;
+  line-height: 1.65;
   color: var(--ink-primary);
   border: 0 !important;
   border-bottom: 1px solid var(--border-hairline) !important;
   vertical-align: top;
 }
 
-#preview table.pg-frontmatter td:first-child,
-#preview > table:first-of-type td:first-child {
-  width: 96px;
-  white-space: nowrap;
-  background-color: #f8f6f0 !important;
-  border-right: 1px solid var(--border-hairline) !important;
-  color: var(--ink-secondary);
-  font-size: 12.5px;
+#preview table.pg-frontmatter tr:nth-child(odd) td,
+#preview > table:first-of-type tr:nth-child(odd) td {
+  background-color: #faf8f3 !important;
 }
 
-#preview table.pg-frontmatter td:first-child strong,
-#preview > table:first-of-type td:first-child strong {
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-#preview table.pg-frontmatter td:last-child,
-#preview > table:first-of-type td:last-child {
+#preview table.pg-frontmatter tr:nth-child(even) td,
+#preview > table:first-of-type tr:nth-child(even) td {
   background-color: #ffffff !important;
+}
+
+#preview table.pg-frontmatter td > strong:first-child,
+#preview > table:first-of-type td > strong:first-child {
+  display: inline-block;
+  min-width: 62px;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
 }
 
 #preview table.pg-frontmatter tr:last-child td,
@@ -1468,11 +1466,22 @@ small {
   box-shadow: var(--shadow-sm);
 }
 
+#preview ol.pg-exhibits > li > p {
+  margin: 7px 0;
+  font-size: 14.25px;
+  line-height: 1.74;
+}
+
 #preview ol.pg-exhibits > li > p:first-child {
   margin: 0 0 10px;
   padding-bottom: 9px;
   border-bottom: 1px solid var(--border-hairline);
+  font-size: 15px;
   line-height: 1.55;
+}
+
+#preview ol.pg-exhibits > li > p:last-child {
+  margin-bottom: 0;
 }
 
 #preview ol.pg-exhibits > li > ul {
@@ -1810,10 +1819,17 @@ small {
   border-bottom: 0 !important;
 }
 
-#preview table.pg-terms-table td:first-child {
-  width: 32%;
-  min-width: 150px;
-  color: var(--ink-heading);
+#preview table.pg-terms-table tr:nth-child(odd) td {
+  background-color: #f7f5fc !important;
+}
+
+#preview table.pg-terms-table tr:nth-child(even) td {
+  background-color: #ffffff !important;
+}
+
+#preview table.pg-terms-table td strong:first-child {
+  color: var(--iris);
+  font-size: 14.25px;
 }
 
 #preview table.pg-struct-table td:first-child {
@@ -2214,15 +2230,9 @@ footer {
     font-size: 21px;
   }
 
-  #preview table.pg-frontmatter td:first-child,
-  #preview > table:first-of-type td:first-child {
-    width: 76px;
-    padding: 8px 10px !important;
-  }
-
-  #preview table.pg-frontmatter td:last-child,
-  #preview > table:first-of-type td:last-child {
-    padding: 8px 11px !important;
+  #preview table.pg-frontmatter td,
+  #preview > table:first-of-type td {
+    padding: 8px 12px !important;
   }
 
   #preview blockquote.pg-abstract-card,
@@ -2430,7 +2440,7 @@ footer {
       </div>
       <div class="prefs-editor-head">
         <label for="config">共用设置与提示词</label>
-        <p><small>阅读范围可选“全文图文”或“仅摘要”；论文结构可选“自动”、“理论”、“数值计算”、“机器学习”、“实验实证”、“综述”或“跨学科”；手写区模板可选“精简”或“完整”；嵌入关键原图、本地缓存、任务历史及其他开关填“开启”或“关闭”；历史保留条数默认 30（1–200，保留 30 天）。请保留方括号分区，切勿填写密钥。复制此处文字可迁移规则。</small></p>
+        <p><small>阅读范围可选“全文图文”或“仅摘要”；论文结构可选“自动”、“理论”、“数值计算”、“机器学习”、“实验实证”、“综述”或“跨学科”；手写区模板可选“精简”或“完整”；笔记界面美化、嵌入关键原图、本地缓存、任务历史及其他开关填“开启”或“关闭”；历史保留条数默认 30（1–200，保留 30 天）。请保留方括号分区，切勿填写密钥。复制此处文字可迁移规则。</small></p>
       </div>
       <textarea spellcheck="false" id="config"></textarea>
     </div>
