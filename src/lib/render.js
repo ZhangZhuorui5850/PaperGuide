@@ -805,7 +805,7 @@
 
   // Use the exact same excerpts for consent, transmission and evidence checks.
   function figureReferences(pages,f) {
-    const pattern = new RegExp('(?:\\bFig(?:ure)?\\.?\\s*|图\\s*)'+f.id+'(?!\\d|\\.\\d)','gi');
+    const pattern = new RegExp('(?:\\bF\\s*i\\s*g(?:ures?|s)?\\.?\\s*(?:\\d+\\s*(?:,\\s*and|[,&]|and|–|-|to)\\s*)*|图\\s*)'+f.id+'(?!\\d|\\.\\d)','gi');
     const refs = [];
     const order = pages.map((_,i)=>i+1).filter(n=>n!==f.page)
       .sort((a,b)=>Math.abs(a-f.page)-Math.abs(b-f.page));
@@ -866,9 +866,16 @@
     return normalized.match(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?/g) || [];
   }
 
+  function stripStructuralRefs(text) {
+    return figurePlain(text)
+      .replace(/(?:^|[（(，,；;\s])(?:p\.?\s*|pp\.?\s*)\d+(?![.\d%])/gi, ' ')
+      .replace(/第\s*\d+\s*[页节章]/g, ' ')
+      .replace(/(?:\b(?:Fig(?:ure)?s?|Tables?|Tabs?|Eqs?|Sections?|Secs?)\.?\s*|图|表|式)\s*\d+(?:\s*\([a-z]\)|[a-z])?(?![.\d%])/gi, ' ');
+  }
+
   function coveredNumbers(claim,quote) {
     const available = figureNumbers(quote);
-    return figureNumbers(claim).every(value=>{
+    return figureNumbers(stripStructuralRefs(claim)).every(value=>{
       const i = available.indexOf(value);
       if (i<0) return false;
       available.splice(i,1);
@@ -1238,7 +1245,8 @@
       const fact = label.match(/^正文条件 · PDF 第 (\d+) 页/);
       if (fact) {
         const n = Number(fact[1]);
-        const quote = sections[i+1]?.label === '原文短引' ? sections[++i].text : '';
+        const rawQuote = sections[i+1]?.label === '原文短引' ? sections[++i].text : '';
+        const quote = String(rawQuote || '').replace(/^\s*作者报告(?:[（(][^）)]{0,40}[）)])?[：:]\s*/, '').trim();
         if (!str(quote) || norm(quote).length < 6 ||
             !sources.some(s=>s.page===n && locateQuote(s.text,quote))) {
           append('正文条件','未找到可核验短引，请回原文确认。');
@@ -1262,19 +1270,58 @@
 
   function figureCatalog(pages, total) {
     if (!Array.isArray(pages) || !Number.isInteger(total) || total <= 0) return [];
-    const captions = new Map();
+    const entries = new Map();
+    const register = (id, text, caption, page, tier) => {
+      const cur = entries.get(id);
+      if (!cur || tier > cur.tier) {
+        entries.set(id, { tier, count: 1, item: { id, text, caption, page, verified: true } });
+      } else if (tier === cur.tier) {
+        cur.count++;
+      }
+    };
     pages.slice(0,total).forEach((page,i) => {
       if (!str(page)) return;
-      for (const line of page.split(/\r?\n/)) {
-        const caption = line.trim().replace(/\s+/g,' ');
-        const match = caption.match(/^(?:Fig(?:ure)?\.?\s+|图\s*)([1-9]\d*)\s*(?:\.\s+|[|:：。]\s*)(.{5,})$/i);
-        if (!match) continue;
-        const [,id,title] = match;
-        const text = title.split(/\.\s+|:\s+Top:/)[0];
-        captions.set(id, captions.has(id) ? null : {id,text,caption,page:i+1,verified:true});
+      const lines = page.split(/\r?\n/);
+      for (let li = 0; li < lines.length; li++) {
+        const caption = lines[li].trim().replace(/\s+/g,' ');
+        if (!caption) continue;
+        const match = caption.match(/^(Fig(?:ure)?\.?|图)\s*([1-9]\d*)\s*(\.\s+|[|:：。]\s*)(.{5,})$/i);
+        if (match) {
+          const [,head,id,sep,title] = match;
+          const text = title.split(/\.\s+|:\s+Top:/)[0];
+          const tier = /^[|:：]/.test(sep) ? 3 : /^(?:figure|图)/i.test(head) ? 2 : 1;
+          register(id, text, caption, i+1, tier);
+          continue;
+        }
+        const solo = caption.match(/^(?:(FIGURE|FIG\.?|图)\s*([1-9]\d*)\s*([|:：]?)|(Fig(?:ure)?\.?)\s*([1-9]\d*)\s*([|:：]))$/);
+        if (solo) {
+          const id = solo[2] || solo[5];
+          let ni = li + 1;
+          while (ni < lines.length && !lines[ni].trim()) ni++;
+          const nextLine = ni < lines.length ? lines[ni].trim().replace(/\s+/g,' ') : '';
+          if (nextLine.length >= 5 && !/^(?:Fig(?:ure)?\.?|Table|Tab\.?|图|表|\d+(?:\.\d+)*\s+[A-Z])/i.test(nextLine)) {
+            const merged = caption + ' ' + nextLine;
+            const text = nextLine.split(/\.\s+|:\s+Top:/)[0];
+            register(id, text, merged, i+1, 0.5);
+          }
+        }
+      }
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        const midRe = /(?:^|\s{2,})((?:Fig(?:ure)?\.?|图)\s*([1-9]\d*)\s*[:：]\s*([^\r\n]+?))(?=\s{2,}(?:Fig(?:ure)?\.?|图)\s*[1-9]\d*\s*[:：]|$)/gi;
+        for (const m of line.matchAll(midRe)) {
+          if (m.index === 0 && !/\s{2,}(?:Fig(?:ure)?\.?|图)\s*[1-9]\d*\s*[:：]/i.test(line)) continue;
+          const cap = m[1].trim().replace(/\s+/g,' ');
+          const id = m[2];
+          const title = m[3].trim().replace(/\s+/g,' ');
+          if (title.length < 5) continue;
+          const text = title.split(/\.\s+|:\s+Top:/)[0];
+          register(id, text, cap, i+1, 0.5);
+        }
       }
     });
-    return [...captions.values()].filter(Boolean);
+    return [...entries.values()].filter(e => e.count === 1).map(e => e.item);
   }
 
   function figureMatch(record, f) {

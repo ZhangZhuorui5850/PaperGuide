@@ -3126,6 +3126,47 @@ function figureRegression(c) {
     const entry = {page:9,quote:'A '+word+' example',conditions:'示例条件'};
     assert(checked([entry],[{page:9,text:'A fine-\ntuning example'}]).includes('示例条件'));
   }
+  // Structural pointers (figure/table/page labels) in Chinese claims must not be falsely flagged as uncovered data numbers.
+  const metaSrc = [{page:8,text:'(b): Reconstructions and extrapolations by a latent neural ODE. (Note that the curves use different scaling on the y-axis.) Right: the learning curves on Navier-Stokes ν = 1e-3 with different benchmarks. Our proposed method obtains the lowest relative error.'}];
+  for (const [quote,conditions] of [
+    ['(b): Reconstructions and extrapolations by a latent neural ODE.','作者报告：图8(b)由潜在神经ODE进行重建与外推。'],
+    ['(Note that the curves use different scaling on the y-axis.)','作者报告：Figure 5 的纵轴采用不同作图缩放。'],
+    ['Right: the learning curves on Navier-Stokes ν = 1e-3 with different benchmarks.','p.8：Navier-Stokes学习曲线的黏度参数为ν=1e−3。'],
+    ['作者报告：Our proposed method obtains the lowest relative error.','在基准中FNO相对误差最低。'],
+  ]) {
+    const out = checked([{page:8,quote,conditions}],metaSrc);
+    assert(!out.includes('数字待核对') && !out.includes('未找到可核验'),conditions+' -> '+out);
+  }
+  // Actual fabricated data numbers alongside a figure pointer must STILL be caught!
+  assert(checked([{page:8,quote:'(b): Reconstructions and extrapolations by a latent neural ODE.',conditions:'图8(b)的相对误差低至 0.5%。'}],metaSrc).includes('数字待核对'));
+
+  // Broken ligatures & plural figure references must be matched without matching unrelated numbers.
+  const refPages = [
+    'As shown in F ig. 5 and Figs. 6 and 7, accuracy rises. Ignore Figs. 10 and Fig. 50.',
+    'Fig. 5. Target five.\nFig. 6. Target six.\nFig. 7. Target seven.'
+  ];
+  assert.equal(c.PG_Render.figureReferences(refPages,{id:'5',page:2}).length,1);
+  assert.equal(c.PG_Render.figureReferences(refPages,{id:'6',page:2}).length,1);
+  assert.equal(c.PG_Render.figureReferences(refPages,{id:'7',page:2}).length,1);
+  assert.equal(c.PG_Render.figureReferences(refPages,{id:'1',page:2}).length,0);
+
+  // Caption catalog must recover two-line captions, resolve caption vs body-wrap collisions, and parse mid-line colon captions.
+  const capPages = [
+    'FIGURE 1\nOn-orbit satellite servicing market overview.',
+    'Figure 2. Graphical overview of the article.\nFig. 2. After describing the soft-robot platform, we continue.',
+    'Figure 3: Test RMSE averaged over five seeds.\nFigure 3. ResNet and FT-Transformer perform similarly well.',
+    'Figure 4: First valid four.\nFigure 4: Duplicate four at same tier.',
+    'Figure 5: LSUN Church samples.   Figure 6: LSUN Bedroom samples.\nLoss   NFEs   Figure 10: Training losses for augmented models.'
+  ];
+  const cat = c.PG_Render.figureCatalog(capPages,capPages.length);
+  const catIds = plain(cat.map(x=>x.id));
+  assert.deepEqual(catIds,['1','2','3','5','6','10'],JSON.stringify(catIds));
+  assert(cat.find(x=>x.id==='1').caption.includes('On-orbit satellite servicing'));
+  assert(cat.find(x=>x.id==='2').caption.startsWith('Figure 2. Graphical overview'));
+  assert(cat.find(x=>x.id==='3').caption.startsWith('Figure 3: Test RMSE'));
+  assert(cat.find(x=>x.id==='6').caption.startsWith('Figure 6: LSUN Bedroom'));
+  assert(cat.find(x=>x.id==='10').caption.startsWith('Figure 10: Training losses'));
+
   const table = 'Table 2: transport errors\nModels s = 10 s = 20\nAA 0 . 01 0.02\nBB 0.03 0.04';
   const fig = {page:1,id:'1',caption:'Figure 1: transport'};
   const input = [{label:'图中观察 · transport',text:'曲线'},
@@ -3148,6 +3189,28 @@ function figureRegression(c) {
 async function runScenario20() {
   const h = createHarness(), c = h.ctx;
   figureRegression(c);
+  // DeepSeek thinking mode raises max_tokens to 32000 and surfaces length truncation clearly.
+  {
+    const seenPayloads = [];
+    h.setHttpHandler(async (_method, _url, opts) => {
+      const body = JSON.parse(opts.body);
+      seenPayloads.push(body);
+      if (seenPayloads.length === 2) {
+        return { responseText: JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: '{"partial":' } }], usage: { total_tokens: 32000 } }) };
+      }
+      return { responseText: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }], usage: { total_tokens: 100 } }) };
+    });
+    const cfgOff = c.config(c.defaults, false);
+    await c.request(cfgOff, 'sk-test-dummy', 'sys', 'user', []);
+    assert.equal(seenPayloads[0].max_tokens, 15000);
+    assert.equal(seenPayloads[0].thinking.type, 'disabled');
+    const cfgOn = c.config(c.defaults, false);
+    cfgOn.settings['思考模式'] = '开启';
+    await assert.rejects(() => c.request(cfgOn, 'sk-test-dummy', 'sys', 'user', []), /长度上限被截断.*思考模式/);
+    assert.equal(seenPayloads[1].max_tokens, 32000);
+    assert.equal(seenPayloads[1].thinking.type, 'enabled');
+    h.setHttpHandler(null);
+  }
   // A caption above a blank band must not cause a bogus zoom. A verified
   // rectangle is re-rendered with a translated viewport, never scaled from JPEG.
   const renders=[];

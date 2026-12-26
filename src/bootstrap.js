@@ -546,18 +546,30 @@ function figureBox(items,viewport,canvas,f) {
   const compact = s=>s.replace(/\s+/g,'');
   const lines = [];
   let first = null, line = '';
+  const target = compact(f.caption);
+  let prevFirst = null, prevLine = '';
   for (const item of items) {
     if (item.str?.trim()) {
       first ||= item;
       line += item.str;
     }
     if (item.hasEOL) {
-      if (first && compact(line)===compact(f.caption)) lines.push(first);
+      if (first) {
+        const c = compact(line);
+        if (c === target) lines.push(first);
+        else if (prevFirst && compact(prevLine + line) === target) lines.push(prevFirst);
+        prevFirst = first;
+        prevLine = line;
+      }
       first = null;
       line = '';
     }
   }
-  if (first && compact(line)===compact(f.caption)) lines.push(first);
+  if (first) {
+    const c = compact(line);
+    if (c === target) lines.push(first);
+    else if (prevFirst && compact(prevLine + line) === target) lines.push(prevFirst);
+  }
   if (lines.length!==1 || viewport.rotation) return null;
   const {width:w,height:h} = canvas;
   const item = lines[0];
@@ -1725,10 +1737,11 @@ async function request(cfg, key, system, content, usage, reqOpts = {}) {
     messages: [{ role: 'system', content: system }, { role: 'user', content }],
   };
   if (cfg.provider === 'DeepSeek') {
+    const thinkingOn = cfg.settings['思考模式'] === '开启';
     Object.assign(payload, {
       temperature: cfg.temp,
-      thinking: { type: cfg.settings['思考模式'] === '开启' ? 'enabled' : 'disabled' },
-      max_tokens: 15000,
+      thinking: { type: thinkingOn ? 'enabled' : 'disabled' },
+      max_tokens: thinkingOn ? 32000 : 15000,
     });
   }
   const body = JSON.stringify(payload);
@@ -1810,9 +1823,20 @@ async function request(cfg, key, system, content, usage, reqOpts = {}) {
   if (appQuitting) throw makeQuittingError();
   if (token?.cancelled) throw makeCancelledError(token.reason);
 
+  let packet, c;
   try {
-    const packet = JSON.parse(res.responseText), c = packet.choices[0];
+    packet = JSON.parse(res.responseText);
+    c = packet.choices[0];
     usage.push(Number(packet.usage?.total_tokens) || null);
+  } catch {
+    throw Error('模型返回为空、截断或 JSON 无效。可能已计费，未重试。');
+  }
+  if (c?.finish_reason === 'length') {
+    throw Error('模型输出达到长度上限被截断' +
+      (cfg.settings?.['思考模式'] === '开启' ? '（思考模式耗时和字数较多，可关闭思考模式后重试）' : '') +
+      '。可能已计费，未重试。');
+  }
+  try {
     if (c.finish_reason !== 'stop' || !c.message.content) throw Error();
     return unpack(c.message.content);
   } catch {
@@ -1979,7 +2003,7 @@ const FIGURE_INSTRUCTIONS = [
   'observation 只讲直接可见的分布、对照或架构数据流。正文条件每条只写一个事实，附页码及包含对应数字和单位的连续原文。优先提取样本量及占比、网络层数和宽度、观测变量、未监督量和待识别参数，缺证据不猜。设计理由说明为什么这样采样、对照或构造模型。推断必须注明前提。说明关联图或公式怎样补充证据，不编造编号。',
   '每栏只写新增信息，不复述观察。估读仅写数值与不确定性。缺失的可选内容用空字符串，缺正文依据用空数组。conclusion 限于本图支持的判断，limits 指出本图不能证明什么和还需要的证据。',
   '先判断图型。架构或流程按输入、分支、合并、输出关联公式。曲线按图例确认方法、线型、对数轴、单位和控制变量，对照正文或表格检查排名，冲突或看不清时不要报数。雷达图按图例核对各轴远近，写明颜色与方法的对应关系，重叠或看不清时注明无法可靠区分，不强行估值。场图分别列出色标单位。照片和演化序列区分时间和路径参数，勿填写无关坐标色标。',
-  'route 给出按图型阅读的具体路径，contrast 和 conclusion 仅总结面板观察与原文支持的内容，保持方法、指标与方向一致。分别核对外侧标记与内部颜色，允许没有差异。检查最外刻度之外是否仍有绘图区。解释实验条件如何影响结果，优先比较指标和误差，区分直接观测、重建和推断。作者结论须列入 evidence，以“作者报告”开头，写清适用条件。implication 写出带前提的研究启发及可验证建议。无需为了简短省略关键机制或反例。',
+  'route 给出按图型阅读的具体路径，contrast 和 conclusion 仅总结面板观察与原文支持的内容，保持方法、指标与方向一致。分别核对外侧标记与内部颜色，允许没有差异。检查最外刻度之外是否仍有绘图区。解释实验条件如何影响结果，优先比较指标和误差，区分直接观测、重建和推断。作者结论须列入 evidence，在 conditions 开头写“作者报告”，写清适用条件；quote 必须是连续逐字原文，不要加任何中文前缀。implication 写出带前提的研究启发及可验证建议。无需为了简短省略关键机制或反例。',
   JSON.stringify({id:'数字',page:1,visible:true,question:'研究问题',route:'阅读路径',contrast:'关键差异',implication:'研究启发',
     panels:[{name:'位置或编号',ticks:'轴和刻度',range:'明确标注的端点',rangeExplicit:false,estimate:'估读值',scale:'本面板色标',timeSeries:false,observation:'图中观察'}],
     evidence:[{page:1,quote:'连续逐字原文，包含限定条件',conditions:'一个条件，数值沿用原文格式'}],
