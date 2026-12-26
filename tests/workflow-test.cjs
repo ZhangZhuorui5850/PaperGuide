@@ -3065,6 +3065,16 @@ function figureRegression(c) {
   const legacy = [{label:'正文条件 · PDF 第 9 页',text:'训练 5000 点，占 1%'},
     {label:'原文短引',text:'The rectangle marks the wake.'}];
   assert(c.PG_Render.auditFigureSections(legacy,sources,9).some(x=>x.label==='数字待核对'));
+  const crossPage = (source,quote,page=2) => {
+    const refs=c.PG_Render.figureReferences(['Fig. 1', 'Fig. 1 shows '+source],{id:'1',page:1});
+    return checked([{page,quote,conditions:'跨页预测结果'}],refs).includes('跨页预测结果');
+  };
+  assert(crossPage('make predic-\ntions ahead','make predictions ahead'));
+  assert(crossPage('long-\nterm forecasts','long-term forecasts'));
+  for(const args of [['long-term forecasts','longterm forecasts'],['long- term forecasts','longterm forecasts'],
+    ['loss -2 units','loss 2 units'],['loss 12 units','loss 2 units'],
+    ['make predic-\ntions ahead','make predictions later'],['make predic-\ntions ahead','make predictions ahead',3]])
+    assert(!crossPage(...args));
   assert.equal(legacy[0].text,'训练 5000 点，占 1%');
   const rich = read({route:'比较左右',contrast:'观察颜色变化',implication:'考虑采样条件',
     panels:[{name:'顶部',observation:'左蓝右红；红色为正速度',ticks:'y 轴 -5、0、5',

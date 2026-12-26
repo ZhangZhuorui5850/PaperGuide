@@ -810,7 +810,9 @@
     const order = pages.map((_,i)=>i+1).filter(n=>n!==f.page)
       .sort((a,b)=>Math.abs(a-f.page)-Math.abs(b-f.page));
     for (const page of order) {
-      const text = String(pages[page-1] || '').replace(/\s+/g,' ').trim();
+      // Keep line-break evidence for quoteKey without changing window offsets.
+      const text = String(pages[page-1] || '').replace(/\s+/g,(space,i,raw)=>
+        raw[i-1]==='-' && space.includes('\n') ? '\n' : ' ').trim();
       let end = 0;
       for (const match of text.matchAll(pattern)) {
         if (match.index + match[0].length <= end) continue;
