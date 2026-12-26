@@ -848,7 +848,8 @@
     if (!domain) return '';
     const axes = [];
     for (const axis of ['x','y']) {
-      const match = figurePlain(text).replace(/明确标注|范围为|从/g,'')
+      const match = figurePlain(text).replace(/[$ {}]/g,'').replace(/横轴|横坐标/g,'x').replace(/纵轴|纵坐标/g,'y')
+        .replace(/明确标注|明确显示|显示为|范围为|从/g,'').replace(/([xy])轴?±(\d+(?:\.\d+)?)/gi,'$1[-$2,$2]')
         .replace(/(-?\d+(?:\.\d+)?)\s*(?:至|到|–|~)\s*(-?\d+(?:\.\d+)?)/g,'[$1,$2]').match(new RegExp('\\b'+axis+'\\s*(?:轴)?\\s*[约≈:=∈为]*\\s*'+axisInterval,'i'));
       if (!match) continue;
       const [a,b] = endpoints(match);
@@ -1027,7 +1028,7 @@
         lead.push({label:'本图能支持（结合正文，样本数请查原文）',text});
         continue;
       }
-      if (/^(本图能支持|本图不能证明|范围待核对|阅读路径|关键差异|研究启发|排名待核对)/.test(label)) lead.push(s);
+      if (/^(本图能支持|本图不能证明|结论待核对|正文计算域|范围待核对|阅读路径|关键差异|研究启发|排名待核对)/.test(label)) lead.push(s);
       else if (label.startsWith('正文条件 ·') && /^作者/.test(text)) body.push({label:label.replace('正文条件','作者陈述'),text});
       else if (label==='正文条件' && body.some(x=>x.label===label && x.text===text)) continue;
       else body.push(s);
@@ -1054,6 +1055,70 @@
     }
     lead.sort((a,b)=>Number(b.label.startsWith('本图能支持'))-Number(a.label.startsWith('本图能支持')));
     return [...lead,...body];
+  }
+
+  // Compare explicit statements, never infer the direction from an axis name.
+  function checkFigureClaims(sections,domain) {
+    sections=sections.filter(s=>str(s?.label) && str(s.text));
+    const observations = sections.filter(s=>s.label.startsWith('图中观察')).map(s=>s.text);
+    const legends = sections.filter(s=>s.label.startsWith('本面板色标')).map(s=>s.text).join('；');
+    const aliases = new Map();
+    for (const m of legends.matchAll(/([红蓝橙绿紫黄黑灰]色)\s*(?:为|代表|对应|表示|[:：])\s*([a-z][\w-]*)/gi)) {
+      aliases.set(m[1],m[2].toLowerCase());
+    }
+    const radial = text => {
+      const claims=[];
+      for (const part of text.replace(/，并在/g,'并在').split(/[，。；]/)) {
+        const match=part.match(/^(.+?)(?:更|较)?(靠近中心|靠内|靠外|远离中心)/);
+        if (!match || /无法|不确定|并非|不能|没有/.test(part)) continue;
+        const phrase=match[1].toLowerCase().replace(/元学习/g,'meta-learning');
+        const subject=phrase.match(/[红蓝橙绿紫黄黑灰]色|[a-z][\w-]*(?=\s*(?:pinn\b|轮廓|多边形|在))/i)?.[0];
+        if (!subject) continue;
+        const comparison=phrase.split('并在').pop();
+        const axes=(comparison===phrase ? phrase.slice(phrase.indexOf(subject)+subject.length) : comparison).replace(/^\s*pinn\b/,'')
+          .match(/[a-z][\w.-]*(?: +[a-z][\w.-]*)*|[\u4e00-\u9fff]+(?=轴)/g) || [];
+        for (const axis of axes) {
+          const key=axis.replace(/^(?:轮廓|多边形)?在/,'').trim();
+          if (key) claims.push({subject:aliases.get(subject)||subject,axis:key,inner:/靠内|靠近/.test(match[2])});
+        }
+      }
+      return claims;
+    };
+    const directions=observations.flatMap(radial);
+    const warnings=new Set(), result=[];
+    const hasBoundaryAgreement=observations.some(t=>/(?:边界|外侧|四周).{0,18}(?:相同|一致|同样)|两图四周均/.test(t));
+    for (const s of sections) {
+      if (/^(关键差异|本图能支持)/.test(s.label)) {
+        const text=s.text.split(/(?<=[。；！？])/).filter(sentence=>{
+          const conflict=radial(sentence).find(a=>directions.some(b=>
+            a.subject===b.subject && a.axis===b.axis && a.inner!==b.inner));
+          if (conflict) {
+            const name=sentence.slice(sentence.toLowerCase().indexOf(conflict.axis),sentence.toLowerCase().indexOf(conflict.axis)+conflict.axis.length);
+            warnings.add('“'+(name||conflict.axis)+'”的径向比较与面板观察冲突，请按图例核对。');
+            return false;
+          }
+          if (hasBoundaryAgreement && /边界(?:条件|标记|符号)?(?:完全|彼此|互为)?(?:相反|不同)/.test(sentence)) {
+            warnings.add('边界比较与面板观察不一致，请分别核对外侧标记和内部颜色。');
+            return false;
+          }
+          return true;
+        }).join('');
+        if (text) result.push({...s,text});
+      } else if (s.label.startsWith('图示范围') && rangeWarning(s.text,domain)) {
+        result.push({label:'范围待核对',text:rangeWarning(s.text,domain)});
+      } else result.push(s);
+    }
+    if (!warnings.size && sections.some(s=>/雷达图|雷达轴/.test(s.text)) &&
+        sections.some(s=>/靠内|靠外|靠近中心|远离中心/.test(s.text))) {
+      result.unshift({label:'结论待核对',text:'雷达图的径向判断来自模型，未从像素独立核实。请按图例逐轴核对。'});
+    }
+    if (warnings.size) result.unshift({label:'结论待核对',text:[...warnings].join('')+'已略去相关总结句。'});
+    if (domain && result.some(s=>s.label==='轴与刻度' && /横轴|纵轴|\b[xy]\b/i.test(s.text)) &&
+        !result.some(s=>s.label==='范围待核对' || s.label==='正文计算域')) {
+      result.push({label:'正文计算域',text:'第 '+domain.page+' 页 x ∈ ['+domain.x.join(', ')+
+        ']，y ∈ ['+domain.y.join(', ')+']。仅供对照，图示端点需独立确认。'});
+    }
+    return result;
   }
 
   function auditFigureSections(sections,sources,page) {
@@ -1111,7 +1176,7 @@
     }
     const extra = experimentExcerpts(pageBody).filter(e=>!quotes.some(q=>quoteKey(q).includes(quoteKey(e.quote))));
     for (const e of extra) append('同页核对线索 · '+e.label+' · 第 '+page+' 页',e.quote);
-    return out;
+    return checkFigureClaims(out,domain);
   }
 
   function figureCatalog(pages, total) {
@@ -1383,7 +1448,9 @@
             let display = v;
             if (Array.isArray(v.sections)) {
               const sources = [{page:f.page,text:record.pageTexts[f.page-1]},...figureReferences(record.pageTexts,f)];
-              const checked = v.auditVersion>=2 ? v.sections : auditFigureSections(v.sections,sources,f.page);
+              const checked = v.auditVersion>=3 ? v.sections :
+                v.auditVersion===2 ? checkFigureClaims(v.sections,figureDomain(sources)) :
+                auditFigureSections(v.sections,sources,f.page);
               display = {...v,sections:arrangeFigure(checked,record.pageTexts,f)};
             }
             return {v,html:renderVisualItem(display,pdf,lib,total)};

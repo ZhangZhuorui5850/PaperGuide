@@ -3071,6 +3071,26 @@ function figureRegression(c) {
       range:'y 轴明确标注 -5 至 5',rangeExplicit:true}]});
   for (const term of ['比较左右','观察颜色变化','考虑采样条件','左蓝右红','范围待核对']) assert(rich.includes(term));
   assert(!rich.includes('红色为正速度'));
+  for (const range of ['$y$ 从 −5 到 5','纵轴明确显示 −5 至 5','y 轴 ±5']) {
+    const answer = read({panels:[{...plotted,ticks:'纵轴 −5、0、5',range}]});
+    assert(answer.includes('y ∈ [-8, 8]') && answer.includes('范围待核对'),range);
+    assert(!answer.includes('图示范围'));
+  }
+  const withoutRange = read({panels:[{...plotted,ticks:'纵轴 −5、0、5',range:''}]});
+  assert(withoutRange.includes('正文计算域') && withoutRange.includes('y ∈ [-8, 8]'));
+  const radar = {name:'成本',scale:'橙色为 meta-learning PINN，蓝色为 baseline',
+    observation:'蓝色在 Time 方向更靠外，橙色在 Energy 方向更靠外。'};
+  const reverse = '元学习在 Time 和 Energy 轴上更靠近中心。';
+  const guarded = read({panels:[radar],contrast:reverse,conclusion:'损失下降。'+reverse});
+  assert(guarded.includes('结论待核对') && guarded.includes('损失下降') && !guarded.includes(reverse));
+  assert(guarded.includes(radar.observation));
+  assert(!read({panels:[radar],conclusion:'橙色在 Energy 方向更靠外。'}).includes('结论待核对'));
+  const continued = 'meta-learning PINN 的损失低于 baseline，并在 Energy 轴上更靠近中心；其他面板可见。';
+  const note = read({panels:[radar],conclusion:continued});
+  assert(note.includes('结论待核对') && !note.includes('更靠近中心') && note.includes('其他面板可见'));
+  const boundary = read({panels:[{name:'左右',observation:'两图外侧标记相同。'}],
+    contrast:'左右主色不同。边界条件相反。'});
+  assert(boundary.includes('左右主色不同') && !boundary.includes('边界条件相反') && boundary.includes('结论待核对'));
   const long = 'The pro-\nposed method uses λ 1 and the gain list 600, 600, 250. '+'Evidence '.repeat(24);
   const check = (quote,conditions) => checked([{page:9,quote,conditions}],[{page:9,text:long}]);
   assert(check(long.replace('pro-\nposed','proposed').replace('λ 1','λ₁'),'增益 600、600、250').includes('增益 600'));
@@ -3102,6 +3122,30 @@ function figureRegression(c) {
 async function runScenario20() {
   const h = createHarness(), c = h.ctx;
   figureRegression(c);
+  // A caption above a blank band must not cause a bogus zoom. A verified
+  // rectangle is re-rendered with a translated viewport, never scaled from JPEG.
+  const renders=[];
+  const pixels=new Uint8ClampedArray(400*500*4).fill(255);
+  const scope={Object,document:{createElement:()=>({
+    getContext:()=>({getImageData:()=>({data:pixels})}),
+    toDataURL:()=>FAKE_JPEG_DATA_URI
+  })}};
+  const caption='Figure 8: Multiple panels';
+  const source={scope,doc:{getPage:async()=>({
+    getTextContent:async()=>({items:[{str:caption,transform:[1,0,0,1,0,420],height:10}]}),
+    getViewport:args=>({width:400,height:500,scale:1,convertToViewportPoint:(x,y)=>[x,y],...args}),
+    render:opts=>{renders.push(opts);return {promise:Promise.resolve()};}
+  })}};
+  const send=async current=>c.pageData(source,1,{caption,current});
+  assert(!(await send(null)).cropped);
+  assert.equal(renders.length,1);
+  for (let y=230;y<390;y++) pixels.fill(0,(400*y+60)*4,(400*y+340)*4);
+  assert((await send(null)).cropped);
+  assert.equal(renders.length,3);
+  assert((await send({bbox:[.2,.2,.8,.6]})).cropped);
+  assert(renders.at(-1).viewport.offsetX<0 && renders.at(-1).viewport.offsetY<0);
+  assert(renders.every(r=>r.annotationMode===0 && r.intent==='print'));
+
   const pages = ['Fig. 1. Network architecture.\nDiscussed in Fig. 2.', 'Fig. 2. Predicted solution.', 'Fig. 3. Measurements.'];
   const {item,pdf} = h.addPaper({key:'FIGPAPER',pdfKey:'FIGPDF01',pages});
   const cfg = c.config(c.defaults,false);

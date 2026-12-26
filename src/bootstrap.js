@@ -537,7 +537,100 @@ async function documentOf(pdf) {
   throw Error('无法初始化 PDF，请打开正文后重试。');
 }
 
-async function pageData({ doc, scope }, n) {
+// Find a single band of artwork immediately above a caption. Use page-relative
+// coordinates so the second render can rasterize just the requested rectangle.
+function figureBox(items,viewport,canvas,f) {
+  const known = f.current?.bbox;
+  if (Array.isArray(known) && known.length===4 && known.every(x=>Number.isFinite(x) && x>=0 && x<=1)
+      && known[2]-known[0]>.08 && known[3]-known[1]>.05) return known;
+  const compact = s=>s.replace(/\s+/g,'');
+  const lines = [];
+  let first = null, line = '';
+  for (const item of items) {
+    if (item.str?.trim()) {
+      first ||= item;
+      line += item.str;
+    }
+    if (item.hasEOL) {
+      if (first && compact(line)===compact(f.caption)) lines.push(first);
+      first = null;
+      line = '';
+    }
+  }
+  if (first && compact(line)===compact(f.caption)) lines.push(first);
+  if (lines.length!==1 || viewport.rotation) return null;
+  const {width:w,height:h} = canvas;
+  const item = lines[0];
+  const [,baseline] = viewport.convertToViewportPoint(item.transform[4],item.transform[5]);
+  const end = Math.floor(baseline-item.height*viewport.scale);
+  if (!(end>h*.12 && end<h)) return null;
+  const pixels = canvas.getContext('2d').getImageData(0,0,w,end).data;
+  const margin = Math.floor(.03*w);
+  let left=w, right=0, top=end, bottom=0, ink=0;
+  for (let y=end-1;y>=0;y--) {
+    let lo=w, hi=0, count=0;
+    for (let x=margin;x<w-margin;x++) {
+      const i=(y*w+x)*4;
+      if (Math.min(pixels[i],pixels[i+1],pixels[i+2])<210) {
+        lo=Math.min(lo,x); hi=x; count++;
+      }
+    }
+    if (count>=3) {
+      if (!bottom && end-y>h*.055) return null;
+      // A multi-row figure at the top can have wide gaps between panels.
+      // Keep the running header outside the candidate region.
+      if (bottom && y<h*.065) {
+        if (top-y<h*.006) return null;
+        break;
+      }
+      if (bottom && top-y>h*(top<h*.32 ? .038 : .021)) break;
+      bottom ||= y;
+      top=y; left=Math.min(left,lo); right=Math.max(right,hi); ink+=count;
+    }
+  }
+  // Reject narrow, mostly empty or unusually tall blocks and column text.
+  if (right-left<w*.28 || bottom-top<h*.085 || bottom-top>h*.69 ||
+      ink<(right-left)*(bottom-top)*.018 || left<=margin || right>=w-margin-1) return null;
+  for (const t of items) {
+    if (t.str?.trim().length<55 || !t.transform) continue;
+    const [,y]=viewport.convertToViewportPoint(t.transform[4],t.transform[5]);
+    // Short explanatory blocks may sit below the plot before the caption.
+    if (y>top && y<bottom-(bottom-top)*.22) return null;
+  }
+  return [left/w,top/h,right/w,bottom/h];
+}
+
+async function highResFigure(page,scope,box,taskCtx) {
+  const args = new scope.Object();
+  args.scale=1;
+  const {width,height}=page.getViewport(args);
+  const x=Math.max(0,box[0]-.018)*width, y=Math.max(0,box[1]-.012)*height;
+  const w=Math.min(1,box[2]+.018)*width-x, h=Math.min(1,box[3]+.012)*height-y;
+  args.scale=Math.min(2200/Math.max(w,h),Math.sqrt(3200000/(w*h)),8);
+  args.offsetX=-x*args.scale;
+  args.offsetY=-y*args.scale;
+  const canvas=scope.document.createElement('canvas');
+  try {
+    canvas.width=Math.ceil(w*args.scale);
+    canvas.height=Math.ceil(h*args.scale);
+    const opts=new scope.Object();
+    opts.canvasContext=canvas.getContext('2d',{alpha:false});
+    opts.viewport=page.getViewport(args);
+    opts.annotationMode=0;
+    opts.intent='print';
+    opts.background='white';
+    const task=page.render(opts);
+    const timer=setTimeout(()=>task.cancel(),60000);
+    try { await task.promise; } finally { clearTimeout(timer); }
+    checkLive(null,taskCtx);
+    const image=canvas.toDataURL('image/jpeg',.94);
+    if (image.startsWith('data:image/jpeg;base64,') && image.length>500 && image.length<6000000) return image;
+  } finally {
+    canvas.width=canvas.height=0;
+  }
+}
+
+async function pageData({ doc, scope }, n, figure=null, taskCtx=null) {
   const raw = await doc.getPage(n), page = raw.wrappedJSObject || raw;
   const d = await page.getTextContent(), data = d.wrappedJSObject || d;
   const text = Array.from(data.items, t => (t.str || '') + (t.hasEOL ? '\n' : ' ')).join('').trim();
@@ -562,6 +655,16 @@ async function pageData({ doc, scope }, n) {
     const task = page.render(opts);
     const timer = setTimeout(() => task.cancel(), 60000);
     try { await task.promise; } finally { clearTimeout(timer); }
+    if (figure) {
+      checkLive(null,taskCtx);
+      try {
+        const box=figureBox(data.items,viewport,canvas,figure);
+        if (box) {
+          const image=await highResFigure(page,scope,box,taskCtx);
+          if (image) return {page:n,text,image,cropped:true};
+        }
+      } catch { checkLive(null,taskCtx); }
+    }
     const image = canvas.toDataURL('image/jpeg', 0.68);
     if (!image.startsWith('data:image/jpeg;base64,') || image.length < 500) throw Error('页图异常 ' + n);
     return { page: n, text, image };
@@ -1875,8 +1978,8 @@ const FIGURE_INSTRUCTIONS = [
   'scale 仅写本面板明确标注的色标或图例，禁止跨面板套用。没有独立色标时填空，不推断符号或数值。timeSeries 仅在可见连续时间序列时为 true，单帧和带时间轴的采样点云不能证明相位差或周期。',
   'observation 只讲直接可见的分布、对照或架构数据流。正文条件每条只写一个事实，附页码及包含对应数字和单位的连续原文。优先提取样本量及占比、网络层数和宽度、观测变量、未监督量和待识别参数，缺证据不猜。设计理由说明为什么这样采样、对照或构造模型。推断必须注明前提。说明关联图或公式怎样补充证据，不编造编号。',
   '每栏只写新增信息，不复述观察。估读仅写数值与不确定性。缺失的可选内容用空字符串，缺正文依据用空数组。conclusion 限于本图支持的判断，limits 指出本图不能证明什么和还需要的证据。',
-  '先判断图型。架构或流程按输入、分支、合并、输出关联公式。曲线按图例确认方法、线型、对数轴、单位和控制变量，对照正文或表格检查排名，冲突或看不清时不要报数。雷达图逐轴说明优劣方向和代价。场图分别列出色标单位。照片和演化序列区分时间和路径参数，勿填写无关坐标色标。',
-  'route 给出按图型阅读的具体路径，contrast 只讲关键差异和例外，合并共性。解释实验条件如何影响结果，优先比较指标和误差，区分直接观测、重建和推断。作者结论须列入 evidence，以“作者报告”开头，写清适用条件。implication 写出带前提的研究启发及可验证建议。无需为了简短省略关键机制或反例。',
+  '先判断图型。架构或流程按输入、分支、合并、输出关联公式。曲线按图例确认方法、线型、对数轴、单位和控制变量，对照正文或表格检查排名，冲突或看不清时不要报数。雷达图按图例核对各轴远近，写明颜色与方法的对应关系，重叠或看不清时注明无法可靠区分，不强行估值。场图分别列出色标单位。照片和演化序列区分时间和路径参数，勿填写无关坐标色标。',
+  'route 给出按图型阅读的具体路径，contrast 和 conclusion 仅总结面板观察与原文支持的内容，保持方法、指标与方向一致。分别核对外侧标记与内部颜色，允许没有差异。检查最外刻度之外是否仍有绘图区。解释实验条件如何影响结果，优先比较指标和误差，区分直接观测、重建和推断。作者结论须列入 evidence，以“作者报告”开头，写清适用条件。implication 写出带前提的研究启发及可验证建议。无需为了简短省略关键机制或反例。',
   JSON.stringify({id:'数字',page:1,visible:true,question:'研究问题',route:'阅读路径',contrast:'关键差异',implication:'研究启发',
     panels:[{name:'位置或编号',ticks:'轴和刻度',range:'明确标注的端点',rangeExplicit:false,estimate:'估读值',scale:'本面板色标',timeSeries:false,observation:'图中观察'}],
     evidence:[{page:1,quote:'连续逐字原文，包含限定条件',conditions:'一个条件，数值沿用原文格式'}],
@@ -1931,7 +2034,7 @@ function figureAnswer(raw,f,model,sources = []) {
   add('本图不能证明',raw.limits);
   const sections = M().render.auditFigureSections(draft,sources,f.page);
   return {id:f.id,page:f.page,verified:true,caption:f.caption,anchor:f.caption,kind:'figure',
-    label:'Fig. '+f.id+' · 深入解读 · '+model,why:raw.question,sections,auditVersion:2,
+    label:'Fig. '+f.id+' · 深入解读 · '+model,why:raw.question,sections,auditVersion:3,
     reading:sections.map(s=>s.label+'：'+s.text).join('\n')};
 }
 
@@ -1977,7 +2080,7 @@ async function analyzeFigures(item,pdf,cfg,base,choice,report,transport,ctx) {
     const pages = [...new Set(references[i].map(r=>r.page))];
     const extra = pages.length ? '，另引第 '+pages.join('、')+' 页文字（'+references[i].length+' 段）' : '';
     return '图 '+f.id+'（PDF 第 '+f.page+' 页，'+
-      (f.current?.bbox ? '优先裁片，失败使用整页' : '整页')+extra+'）';
+      '优先高清裁图，定位或渲染失败使用整页'+extra+'）';
   }).join('、');
   const title = item.getField('title');
   const message = '《'+title+'》\n'+cfg.provider+' · '+cfg.model+' · 最多 '+targets.length+
@@ -2000,9 +2103,9 @@ async function analyzeFigures(item,pdf,cfg,base,choice,report,transport,ctx) {
   const system = M().prompts.safe + '\n' + FIGURE_INSTRUCTIONS;
   for (const [i,f] of targets.entries()) {
     check();
-    const candidate = {...f.current,clip:null};
-    if (candidate.bbox) await cropVisuals(pdf,{visuals:[candidate]},{'嵌入关键原图':'开启'},report,ctx);
-    const image = candidate.clip?.dataURI || (await pageData(src,f.page)).image;
+    const {image,cropped} = await pageData(src,f.page,f,ctx);
+    check();
+    report('图 '+f.id+(cropped?' · 已高清裁图':' · 未能可靠裁图，使用无批注整页'));
     const refs = references[i];
     const content = [{type:'text',text:JSON.stringify({title,id:f.id,page:f.page,caption:f.caption,
       pageText:record.pageTexts[f.page-1],references:refs})},{type:'image_url',image_url:{url:image,
