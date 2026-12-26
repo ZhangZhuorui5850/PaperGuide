@@ -6,13 +6,13 @@
 
 | 文件或符号 | 职责 |
 |---|---|
-| src/manifest.json | ID（`paperguide@local.zotero`）、版本（`0.3.12`）、Zotero 10 兼容范围与 GitHub Pages 原生更新清单地址（`https://zhangzhuorui5850.github.io/PaperGuide/updates.json`） |
+| src/manifest.json | ID（`paperguide@local.zotero`）、版本（`0.3.13`）、Zotero 10 兼容范围与 GitHub Pages 原生更新清单地址（`https://zhangzhuorui5850.github.io/PaperGuide/updates.json`） |
 | src/window.xhtml | 预览窗口（含离线 KaTeX 样式）、任务中心栏（`#taskBar` / 非模态 `#confirmBox` / `#queueBox`）、本地历史面板（`#historyBox`）、设置表单、动态提示词迁移提示条、离线重排与分模块刷新控件 |
 | src/lib/anchors.js | 组合/跨页/附录公式编号解析、正文引用与图表前缀防碰撞、多目标取证、离线重验（`PG_Anchors`） |
 | src/lib/math.js | HTML 转义防 XSS、`$...$`/`$$...$$`/`\(...\)`/`\[...\]` 解析与扩大化 Zotero 10 原生数学节点（`<span class="math">` / `<pre class="math">`）、货币/URL/蛇形变量保护、可读降级、中英文空格（`PG_Math`） |
 | src/lib/prompts.js | v6 默认提示词（含标准 LaTeX 公式规则）、配置校验（含 `任务历史`/`历史保留条数`）、向下兼容旧设置、按历史默认分区迁移并保留自定义文本、分模块刷新提示词（`PG_Prompts`） |
 | src/lib/parse.js | 宽松 JSON 归一化、动态结构与 `bbox` 校验、路线/图表去重、分模块合并、v2 缓存升级（`PG_Parse`） |
-| src/lib/render.js | 笔记排版（按页文复核百分误差表、精选或完整展示、证据分层、论文方法与证据优先、综述范围优先、技术信息置底、多目标页码链接、块级公式防 `<p><pre>` 嵌套、动态结构、可选裁片、紧凑手写区）与 schema v9 包装（`PG_Render`） |
+| src/lib/render.js | 笔记排版（逐图计算域比对、逐项短引及数值检查、按页文复核百分误差表、精选或完整展示、证据分层、论文方法与证据优先、综述范围优先、技术信息置底、多目标页码链接、块级公式防 `<p><pre>` 嵌套、动态结构、可选裁片、紧凑手写区）与 schema v9 包装（`PG_Render`） |
 | src/lib/tasks.js | 单任务状态机、多论文串行队列、取消与迟到响应隔离、无 `%`/ETA 诚实进度格式化、无敏感字段快照与本地历史白名单/裁剪、通知文案与异常中断恢复（`PG_Tasks`） |
 | src/bootstrap.js | 模块加载、预览窗离屏 `note-editor` KaTeX 离线渲染器、动态任务/队列菜单、关窗三选一与退出分离、`Zotero.ProgressWindow` 后台通知、`history.json` 串行读写、原生 `cancellerReceiver` 中止、逐图独立缓存与发送确认、PDF 解析与无标注原图裁切、后台运行器、缓存索引、原生嵌入式图片保存 |
 
@@ -31,15 +31,15 @@
 
 在根目录执行 `make test`（需要 Node.js 18+）或 `make build`（追加 Python 3.9+ 打包与逐字节校验）：
 - 语法检查：覆盖 `src/bootstrap.js`、`src/lib/*.js` 与 `tests/trial.js`。
-- 单元测试：`verify.cjs`、`response-test.cjs`、`anchors-test.cjs`、`math-test.cjs`（16 项）、`prompts-parse-test.cjs`（21 项）、`render-test.cjs`、`tasks-test.cjs`（12 组）、`workflow-test.cjs`（20 大场景，含逐面板证据校验、引用上下文、旧逐图回答兼容、逐图补缺、错图拒绝、取消与复用、非模态发送确认、缓存命中、离线重排、旧缓存诚实提示、分模块刷新失败回退、40 页分批续传、扫描件/换 PDF、无标注裁片与原生图片保存、延迟响应与后台关窗续跑、关闭缓存会话找回、原生 `cancellerReceiver` 取消与迟到响应隔离、360s 超时/HTTP 失败释放、异常退出重启中断恢复、零 `%`/ETA 断言、标准公式节点与正体/科学计数法美化、防 CommonMark 实体与路线截断、多论文串行队列与无缓存保护、后台通知与 `history.json` 脱敏/开关/清除），以及 Python 单测 `tests/update-manifest-test.py`（8 项，覆盖 `scripts/update_manifest.py` 清单生成、历史版本合并排序、标签/版本核对、HTTPS 约束、损坏清单拦截与篡改哈希校验）。
-- 打包验证：`scripts/build.py` 校验 `manifest.json`（版本号、插件 ID、HTTPS `update_url` 与 Zotero 兼容范围）、解析 XHTML、按 17 文件白名单生成 `dist/PaperGuide-0.3.12-dev.xpi` 并逐项比对字节。不会安装或访问用户库。
+- 单元测试：`verify.cjs`、`response-test.cjs`、`anchors-test.cjs`、`math-test.cjs`（16 项）、`prompts-parse-test.cjs`（21 项）、`render-test.cjs`、`tasks-test.cjs`（12 组）、`workflow-test.cjs`（20 大场景，含多域降级、短引数字及百分号覆盖、逐面板证据校验、引用上下文、旧逐图回答兼容、逐图补缺、错图拒绝、取消与复用、非模态发送确认、缓存命中、离线重排、旧缓存诚实提示、分模块刷新失败回退、40 页分批续传、扫描件/换 PDF、无标注裁片与原生图片保存、延迟响应与后台关窗续跑、关闭缓存会话找回、原生 `cancellerReceiver` 取消与迟到响应隔离、360s 超时/HTTP 失败释放、异常退出重启中断恢复、零 `%`/ETA 断言、标准公式节点与正体/科学计数法美化、防 CommonMark 实体与路线截断、多论文串行队列与无缓存保护、后台通知与 `history.json` 脱敏/开关/清除），以及 Python 单测 `tests/update-manifest-test.py`（8 项，覆盖 `scripts/update_manifest.py` 清单生成、历史版本合并排序、标签/版本核对、HTTPS 约束、损坏清单拦截与篡改哈希校验）。
+- 打包验证：`scripts/build.py` 校验 `manifest.json`（版本号、插件 ID、HTTPS `update_url` 与 Zotero 兼容范围）、解析 XHTML、按 17 文件白名单生成 `dist/PaperGuide-0.3.13-dev.xpi` 并逐项比对字节。不会安装或访问用户库。
 
 ## 隔离 Zotero 原生自动更新测试
 
-在根目录执行 `python3 scripts/test_update.py`（需先执行 `make build` 生成 `dist/PaperGuide-0.3.12-dev.xpi`，零外部网络请求、不碰日常库）：
+在根目录执行 `python3 scripts/test_update.py`（需先执行 `make build` 生成 `dist/PaperGuide-0.3.13-dev.xpi`，零外部网络请求、不碰日常库）：
 - Phase 1：启动本机 `127.0.0.1` 临时 HTTP 服务，在独立 Zotero 10 配置目录中用 `scripts/update_manifest.py` 生成真实 `updates.json`，依次实测发现并就地升级 `0.3.6` → `0.3.6.1` 且逐字节保留 `settings.json`/`history.json`/`index.json`、篡改 SHA-256 被 Zotero 拒绝（`ERROR_INCORRECT_HASH`）、不兼容 Zotero `11.0–11.*` 被跳过、混合清单正确选择兼容版本 `0.3.6.2` 升级。
 - Phase 2：对同一隔离配置冷重启，确认升级后版本保持启用、菜单已注册且原有设置完好。
-- Phase 3：在另一全新隔离配置中保持默认 `extensions.checkUpdateSecurity = true`，安装未修改的 `dist/PaperGuide-0.3.12-dev.xpi`，确认 HTTPS `update_url` 通过 Zotero 安全检查并正常激活。
+- Phase 3：在另一全新隔离配置中保持默认 `extensions.checkUpdateSecurity = true`，安装未修改的 `dist/PaperGuide-0.3.13-dev.xpi`，确认 HTTPS `update_url` 通过 Zotero 安全检查并正常激活。
 
 ## 隔离 Zotero 测试
 

@@ -681,7 +681,7 @@
       for (const section of item.sections) {
         if (str(section?.label) && str(section.text)) {
           lines.push('<strong>' + esc(section.label) + '</strong>　' +
-            (section.label === '原文短引' ? esc(section.text) : formatInline(section.text)));
+            (section.label === '原文短引' || section.label.startsWith('同页核对线索') ? esc(section.text) : formatInline(section.text)));
         }
       }
     } else if (hasStructured) {
@@ -796,6 +796,138 @@
       chosen.add(item);
     }
     return route.filter(r => chosen.has(r));
+  }
+
+  // Use the exact same excerpts for consent, transmission and evidence checks.
+  function figureReferences(pages,f) {
+    const pattern = new RegExp('(?:\\bFig(?:ure)?\\.?\\s*|图\\s*)'+f.id+'(?!\\d|\\.\\d)','gi');
+    const refs = [];
+    const order = pages.map((_,i)=>i+1).filter(n=>n!==f.page)
+      .sort((a,b)=>Math.abs(a-f.page)-Math.abs(b-f.page));
+    for (const page of order) {
+      const text = String(pages[page-1] || '').replace(/\s+/g,' ').trim();
+      let end = 0;
+      for (const match of text.matchAll(pattern)) {
+        if (match.index + match[0].length <= end) continue;
+        const start = Math.max(0,match.index-280);
+        const excerpt = text.slice(start,start+450);
+        end = start + excerpt.length;
+        refs.push({page,text:excerpt});
+        if (refs.length === 3) return refs;
+      }
+    }
+    return refs;
+  }
+
+  // A computational domain is a comparison point, never a replacement for a plot axis.
+  const figurePlain = text => text.normalize('NFKC').replace(/−/g,'-').replace(/\s+/g,' ').trim();
+  const axisInterval = String.raw`\[\s*(-?\s*\d+(?:\.\d+)?)\s*[,，]\s*(-?\s*\d+(?:\.\d+)?)\s*\]`;
+  const endpoints = m => m.slice(1).map(v=>Number(v.replace(/\s/g,'')));
+
+  function figureDomain(sources) {
+    const domains = new Map();
+    const pattern = new RegExp(axisInterval+'\\s*[×xX]\\s*'+axisInterval,'g');
+    for (const {page,text} of sources) {
+      const body = figurePlain(text);
+      for (const m of body.matchAll(pattern)) {
+        if (!/(?:\bdomain|计算域|求解域)\s*(?:is|为|:|=)?\s*$/i.test(body.slice(0,m.index)) &&
+            !/^\s*(?:domain\b|计算域)/i.test(body.slice(m.index+m[0].length))) continue;
+        const [a,b,c,d] = endpoints(m);
+        if (a<b && c<d) domains.set([a,b,c,d].join(','),{page,x:[a,b],y:[c,d]});
+      }
+    }
+    return domains.size === 1 ? [...domains.values()][0] : null;
+  }
+
+  function rangeWarning(text,domain) {
+    if (!domain) return '';
+    const axes = [];
+    for (const axis of ['x','y']) {
+      const match = figurePlain(text).match(new RegExp('\\b'+axis+'\\s*(?:轴)?\\s*[约≈:=∈为]*\\s*'+axisInterval,'i'));
+      if (!match) continue;
+      const [a,b] = endpoints(match);
+      if (a !== domain[axis][0] || b !== domain[axis][1]) axes.push(axis+' ∈ ['+domain[axis].join(', ')+']');
+    }
+    return axes.length ? '第 '+domain.page+' 页正文计算域为 '+axes.join('，')+
+      '，与图示估计不同。可能为局部视图，请核对端点，勿用最外刻度代替。' : '';
+  }
+
+  function figureNumbers(text) {
+    const normalized = figurePlain(text).replace(/\\%/g,'%').replace(/(\d)\s*,\s*(?=\d{3}(?!\d))/g,'$1')
+      .replace(/(\d)\s+%/g,'$1%').replace(/-\s+(?=\d)/g,'-');
+    return normalized.match(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?/g) || [];
+  }
+
+  function coveredNumbers(claim,quote) {
+    const available = figureNumbers(quote);
+    return figureNumbers(claim).every(value=>{
+      const i = available.indexOf(value);
+      if (i<0) return false;
+      available.splice(i,1);
+      return true;
+    });
+  }
+
+  // Only display literal excerpts, not inferred claims, when recovering omitted details.
+  function experimentExcerpts(body) {
+    const cues = [
+      ['采样',/\bN\s*=\s*\d+(?:\s*,\s*\d{3})*(?:[^.;=]{0,65}?\d+(?:\.\d+)?\s*%|(?:\s+(?:training )?(?:samples|points|observations)\b))/i],
+      ['网络结构',/\b\d+\s+layers?\s+(?:with|of)\s+\d+\s+(?:neurons?|units?)(?:\s+in each layer)?/i],
+      ['观测变量',/(?:data|measurements)\s+on\s+.{0,100}?(?:velocity components|observed variables)/i],
+      ['监督限制',/(?:absence of (?:any )?|without (?:any )?)training data (?:on|for)\s+[^.;]{1,70}/i],
+      ['待识别量',/identify (?:the )?unknown parameters? [a-zα-ω]\s*\d*(?:\s+and\s+[a-zα-ω]\s*\d*)?(?=[,.; ]|$)/i]
+    ];
+    return cues.flatMap(([label,pattern])=>{
+      const hits = new Set(Array.from(body.matchAll(new RegExp(pattern.source,'gi')),m=>m[0].trim()));
+      return hits.size===1 ? [{label,quote:[...hits][0]}] : [];
+    });
+  }
+
+  function auditFigureSections(sections,sources,page) {
+    const domain = figureDomain(sources);
+    const out = [], quotes = [], seen = new Set(), facts = new Set();
+    const append = (label,text) => out.push({label,text});
+    const norm = s => s.replace(/\s+/g,' ').trim();
+    const pageBody = norm(sources.find(s=>s.page===page)?.text || '');
+    for (let i=0;i<sections.length;i++) {
+      const {label,text} = sections[i] || {};
+      if (!str(label) || !str(text)) continue;
+      if (label.startsWith('图中观察') || label.startsWith('设计理由')) seen.clear();
+      const key = norm(text).replace(/[。.]$/,'');
+      if (/^(图中观察|估读|设计理由|推断|关联图|本图能支持)/.test(label)) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      if (label.startsWith('图示范围')) {
+        const warning = rangeWarning(text,domain);
+        if (warning) {
+          append('范围待核对',warning);
+          continue;
+        }
+      }
+      const fact = label.match(/^正文条件 · PDF 第 (\d+) 页/);
+      if (fact) {
+        const n = Number(fact[1]);
+        const quote = sections[i+1]?.label === '原文短引' ? sections[++i].text : '';
+        if (!str(quote) || norm(quote).length < 6 || quote.length>180 ||
+            !sources.some(s=>s.page===n && norm(s.text).includes(norm(quote)))) {
+          append('正文条件','未找到可核验短引，请回原文确认。');
+          continue;
+        }
+        const identity = JSON.stringify([n,norm(text),norm(quote)]);
+        if (facts.has(identity)) continue;
+        facts.add(identity);
+        if (coveredNumbers(text,quote)) append(label,text);
+        else append('数字待核对','第 '+n+' 页短引未覆盖所述数字，已隐藏该项解释。');
+        append('原文短引',quote);
+        quotes.push(norm(quote));
+        continue;
+      }
+      append(label,text);
+    }
+    const extra = experimentExcerpts(pageBody).filter(e=>!quotes.some(q=>q.includes(e.quote)));
+    for (const e of extra) append('同页核对线索 · '+e.label+' · 第 '+page+' 页',e.quote);
+    return out;
   }
 
   function figureCatalog(pages, total) {
@@ -1064,7 +1196,12 @@
             const v = record.figureNotes?.[f.id];
             if (!v || v.caption !== f.caption || v.page !== f.page ||
                 (v.historical && figureMatch(record,f))) return null;
-            return {v,html:renderVisualItem(v,pdf,lib,total)};
+            let display = v;
+            if (!v.auditVersion && Array.isArray(v.sections)) {
+              const sources = [{page:f.page,text:record.pageTexts[f.page-1]},...figureReferences(record.pageTexts,f)];
+              display = {...v,sections:auditFigureSections(v.sections,sources,f.page)};
+            }
+            return {v,html:renderVisualItem(display,pdf,lib,total)};
           }).filter(e => e?.html);
           const figures = missingFigures(record.pageTexts, visualItems.concat(supplements), pdf, lib, total);
           if (supplements.length) {
@@ -1282,6 +1419,8 @@
     PAPER_TYPE_LABELS,
     renderTargetLinks,
     renderStructure,
+    figureReferences,
+    auditFigureSections,
     figureCatalog,
     figureMatch,
     renderVisualItem,

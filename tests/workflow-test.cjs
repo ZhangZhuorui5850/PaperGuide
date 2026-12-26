@@ -3024,7 +3024,7 @@ function figureRegression(c) {
   pages[9] = 'Reference to Figure 3.';
   pages[10] = '见图 3，后续讨论。';
   pages[11] = 'Fig. 3 irrelevant fourth hit';
-  const refs = c.figureReferences(pages,f);
+  const refs = c.PG_Render.figureReferences(pages,f);
   assert.deepEqual(plain(refs.map(x=>x.page)),[8,10,11]);
   assert(refs[0].text.includes('[-8,8]') && refs.every(r=>r.text.length<=450));
   const raw = {id:'3',page:9,visible:true,question:'采样在哪里？',design:'减少观测数量',
@@ -3042,6 +3042,30 @@ function figureRegression(c) {
   }
   assert(read({panels:[{...raw.panels[0],range:'−5 到 5'}]}).includes('未确认端点'));
   assert(read({panels:[{...raw.panels[0],range:'−8 到 8',rangeExplicit:true}]}).includes('−8 到 8'));
+  const plotted = {name:'流场',observation:'尾迹涡街。',estimate:'尾迹涡街',ticks:'−5,0,5',
+    range:'x 轴约 [−15,25]，y 轴约 [−5,5]',rangeExplicit:true};
+  const body = 'The rectangle marks the wake. N = 5 , 000, corresponding to 1% of all samples. '+
+    '9 layers with 20 neurons in each layer. In the absence of any training data on the pressure itself. '+
+    'Identify the unknown parameters λ 1 and λ 2.';
+  const sample = {page:9,quote:'N = 5 , 000, corresponding to 1%',conditions:'采样 5,000 点，占 1%'};
+  const sources = [...refs,{page:9,text:body}];
+  const checked = (evidence,src=sources)=>c.figureAnswer({...raw,panels:[plotted],evidence,
+    design:'随机采样',inference:'随机采样。'},f,'test',src).reading;
+  const good = checked([sample,sample,{page:9,quote:'9 layers with 20 neurons in each layer',conditions:'9 层，每层 20 个神经元'}]);
+  for (const s of ['范围待核对','y ∈ [-8, 8]','采样 5,000 点','每层 20 个','监督限制','待识别量']) assert(good.includes(s),s);
+  for (const s of ['尾迹涡街','随机采样','N = 5 , 000','9 layers']) assert.equal(good.split(s).length,2);
+  assert(!good.includes('y 轴约'));
+  for (const bad of [{quote:'The rectangle marks the wake.'},{conditions:'占 1，5000 点'},{conditions:'50%'}]) {
+    const text = checked([{...sample,...bad}]);
+    assert(text.includes('数字待核对') && !text.includes('采样 5,000 点'));
+  }
+  assert(!checked([sample],sources.slice(-1)).includes('范围待核对'));
+  assert(!checked([sample],[...sources,{page:10,text:'[0,3] × [1,6] domain'}]).includes('范围待核对'));
+  assert(!checked([], [{page:9,text:body+' N = 280 samples.'}]).includes('同页核对线索 · 采样'));
+  const legacy = [{label:'正文条件 · PDF 第 9 页',text:'训练 5000 点，占 1%'},
+    {label:'原文短引',text:'The rectangle marks the wake.'}];
+  assert(c.PG_Render.auditFigureSections(legacy,sources,9).some(x=>x.label==='数字待核对'));
+  assert.equal(legacy[0].text,'训练 5000 点，占 1%');
   assert.throws(()=>read({panels:'旧版格式'}),/图号/);
 }
 
