@@ -1,5 +1,7 @@
 # 阶段目标与验收清单
 
+[PG-011 PDF 第 N 页链接轻弹窗预览](docs/PG-011-pdf-page-preview-popup.md) · 已确认方案，待启动开发（未排期）：双端（预览窗与 Zotero 10 笔记编辑器）左键单击任意 `PDF 第 N 页` 弹本地预览窗（图优先局部裁图可切整页，公式/表/章节直出高清整页，弹窗内一键跳原 PDF，`Cmd/Ctrl+单击` 直跳）。
+
 [PG-010 Zotero 笔记编辑器原生样式增强与纯 HTML 修复（A+B）](docs/PG-010-zotero-note-editor-redesign.md) · 0.3.22 已完成全入口复用编辑器挂载修复及 Better Notes 徽章对齐、扉页标签瑞士对齐、消弯钩与微交互像素级精修，真机并存截屏与隔离 E2E 全部通过并安全安装启用至日常 Zotero（本地交付，未公开发布）。
 
 [PG-009 生成笔记出版级排版与阅读界面重塑](docs/PG-009-note-typography-and-ui-redesign.md) · 0.3.19 已升级并由 PG-010 修复 Zotero 10 表格 50/50 均分及补齐编辑器原生样式增强。
