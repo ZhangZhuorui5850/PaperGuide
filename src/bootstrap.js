@@ -2007,7 +2007,8 @@ const FIGURE_INSTRUCTIONS = [
   JSON.stringify({id:'数字',page:1,visible:true,question:'研究问题',route:'阅读路径',contrast:'关键差异',implication:'研究启发',
     panels:[{name:'位置或编号',ticks:'轴和刻度',range:'明确标注的端点',rangeExplicit:false,estimate:'估读值',scale:'本面板色标',timeSeries:false,observation:'图中观察'}],
     evidence:[{page:1,quote:'连续逐字原文，包含限定条件',conditions:'一个条件，数值沿用原文格式'}],
-    design:'设计理由',inference:'有条件的推断',connections:'关联图或公式与作用',conclusion:'能支持',limits:'不能证明'})
+    design:'设计理由',inference:'有条件的推断',connections:'关联图或公式与作用',conclusion:'能支持',limits:'不能证明'}),
+  '逐一将本图的关键观察与作者对同一图或面板的正文讨论配对。优先在 evidence 中保留对应的实验条件、比较结果和作者解释，写明对应的面板或现象，保留限定语。未找到对应证据就留空，不套用邻图结论。区分可见事实、作者报告和推断，仍按原字段输出。'
 ].join('\n');
 
 function figureAnswer(raw,f,model,sources = []) {
@@ -2094,7 +2095,8 @@ async function analyzeFigures(item,pdf,cfg,base,choice,report,transport,ctx) {
     report('离线补齐 '+candidates.length+' 张 · 0 次请求');
     return done();
   }
-  const targets = figureList(record).filter(f => choice === 'batch' ? !f.covered : f.id === choice);
+  const figures = figureList(record);
+  const targets = figures.filter(f => choice === 'batch' ? !f.covered : f.id === choice);
   if (!targets.length) {
     report('没有待补图片 · 0 次请求');
     return done();
@@ -2139,7 +2141,11 @@ async function analyzeFigures(item,pdf,cfg,base,choice,report,transport,ctx) {
     const msg = '逐图解读 · 图 '+f.id+' · 请求 '+(i+1)+' / '+targets.length;
     taskBeginRequest(ctx,i+1,targets.length,REQUEST_TIMEOUT_MS,msg);
     report(msg);
-    const raw = await transport(cfg,key,system,content,usage,{token:ctx?.token,timeoutMs:REQUEST_TIMEOUT_MS});
+    const adjacent = figures.filter(other=>other.page===f.page && other.id!==f.id);
+    const scopeRule = adjacent.length ?
+      '\n本页有多幅独立编号的图。本次只解读图 '+f.id+' 及其子图。图 '+adjacent.map(other=>other.id).join('、图 ')+
+      ' 有独立图注，不属于目标图。不要将其写入 panels、阅读路径、对比或结论。' : '';
+    const raw = await transport(cfg,key,system+scopeRule,content,usage,{token:ctx?.token,timeoutMs:REQUEST_TIMEOUT_MS});
     check();
     await saveFigure(figureAnswer(raw,f,cfg.model,[{page:f.page,text:record.pageTexts[f.page-1]},...refs]));
   }
