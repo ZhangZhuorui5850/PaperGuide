@@ -676,7 +676,15 @@
     const formulaHtml = hasFormula ? renderFormulaBlock(item.formula) : '';
 
     const lines = [];
-    if (hasStructured) {
+    if (Array.isArray(item.sections) && item.sections.length) {
+      if (hasWhy) lines.push(formatInline(item.why));
+      for (const section of item.sections) {
+        if (str(section?.label) && str(section.text)) {
+          lines.push('<strong>' + esc(section.label) + '</strong>　' +
+            (section.label === '原文短引' ? esc(section.text) : formatInline(section.text)));
+        }
+      }
+    } else if (hasStructured) {
       if (hasWhy) {
         const wNorm = normOverlap(item.why);
         const structuredNorms = [item.reading, item.numbers, item.supports].filter(str).map(normOverlap).filter(Boolean);

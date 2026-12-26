@@ -3016,9 +3016,39 @@ async function runScenario19() {
   console.log('  PASS: Scenario 19');
 }
 
+function figureRegression(c) {
+  const f = {id:'3',page:9};
+  const pages = Array(13).fill('Fig. 30 and Fig. 3.2 should not match.');
+  pages[7] = 'padding '.repeat(90)+'domain [-15,25] x [-8,8]\n'+'context '.repeat(22)+'Fig. 3(a) sample wake';
+  pages[8] = 'Fig. 3. Cylinder wake';
+  pages[9] = 'Reference to Figure 3.';
+  pages[10] = '见图 3，后续讨论。';
+  pages[11] = 'Fig. 3 irrelevant fourth hit';
+  const refs = c.figureReferences(pages,f);
+  assert.deepEqual(plain(refs.map(x=>x.page)),[8,10,11]);
+  assert(refs[0].text.includes('[-8,8]') && refs.every(r=>r.text.length<=450));
+  const raw = {id:'3',page:9,visible:true,question:'采样在哪里？',design:'减少观测数量',
+    panels:[{name:'上图',ticks:'−5,0,5',range:'−5,0,5',scale:'蓝负红正 −3 至 3',observation:'交替涡结构'},
+      {name:'下图',scale:'',observation:'红色为正速度',estimate:'约1至8'}],
+    evidence:{page:8,quote:'domain [-15,25] x [-8,8]',conditions:'计算域已标明'},
+    inference:'存在相位差',connections:'图4再验证',conclusion:'训练点分布',limits:'没有定量误差'};
+  const read = changes=>c.figureAnswer({...raw,...changes},f,'test',refs).reading;
+  const result = read({});
+  for (const s of ['交替涡结构','蓝负红正','不沿用','暂不判定正负','缺少连续时间','PDF 第 8 页','计算域已标明','图4再验证','非精确值']) assert(result.includes(s),s);
+  for (const s of ['存在相位差','红色为正速度','图示范围']) assert(!result.includes(s));
+  for (const e of [{...raw.evidence,page:10},{...raw.evidence,quote:'fabricated quote'},null]) {
+    const fallback=read({evidence:e});
+    assert(fallback.includes('未找到可核验') && !fallback.includes('计算域已标明'));
+  }
+  assert(read({panels:[{...raw.panels[0],range:'−5 到 5'}]}).includes('未确认端点'));
+  assert(read({panels:[{...raw.panels[0],range:'−8 到 8',rangeExplicit:true}]}).includes('−8 到 8'));
+  assert.throws(()=>read({panels:'旧版格式'}),/图号/);
+}
+
 async function runScenario20() {
   const h = createHarness(), c = h.ctx;
-  const pages = ['Fig. 1. Network architecture.', 'Fig. 2. Predicted solution.', 'Fig. 3. Measurements.'];
+  figureRegression(c);
+  const pages = ['Fig. 1. Network architecture.\nDiscussed in Fig. 2.', 'Fig. 2. Predicted solution.', 'Fig. 3. Measurements.'];
   const {item,pdf} = h.addPaper({key:'FIGPAPER',pdfKey:'FIGPDF01',pages});
   const cfg = c.config(c.defaults,false);
   assert.equal(c.PG_Render.figureCatalog(['Fig. 1.2 Nested caption','图 2：独立完整标题'],2).length,1);
@@ -3043,14 +3073,14 @@ async function runScenario20() {
     assert.equal(content.length,2);
     assert.match(content[1].image_url.url,/^data:image\/jpeg/);
     usage.push(45);
-    return {id,page,visible:true,question:'问题',panels:'子图',observation:'观察',conditions:'条件',conclusion:'论证',limits:'边界'};
+    return {id,page,visible:true,question:'问题',panels:[{name:'面板',observation:'观察'}],design:'设计理由',conclusion:'论证',limits:'边界'};
   };
   const run = (choice,transport=reply,confirmFn=async()=>true) =>
     c.analyzeFigures(item,pdf,cfg,base,choice,()=>{},transport,{confirmFn});
   const reused = await run('offline');
   assert.equal(calls,0);
   assert.equal(reused.figureNotes['1'].reading,'旧解读');
-  assert.equal(await run('batch',reply,async info=>{assert.equal(info.calls,2);return false;}),null);
+  assert.equal(await run('batch',reply,async info=>{assert.equal(info.calls,2);assert(info.scope.includes("另引第 1 页文字"));return false;}),null);
   assert.equal(calls,0);
   await assert.rejects(run('batch',async (...args)=>{
     const raw = await reply(...args);
@@ -3067,11 +3097,14 @@ async function runScenario20() {
   assert.equal(base.figureNotes,undefined);
   const html = await c.render(item,pdf,false,result,cfg.settings);
   for (const s of ['历史解读 v4','旧解读','逐图解读','original table','边界']) assert(html.includes(s),s);
+  const oldFigure = {...result.figureNotes['2'],sections:undefined,reading:'旧版逐图回答'};
+  const legacy = await c.render(item,pdf,false,{...base,figureNotes:{2:oldFigure}},cfg.settings);
+  assert(legacy.includes('旧版逐图回答'));
   const mgr = c.getTaskManager();
   const started = makeDeferred();
   const wait = makeDeferred();
   const opts = {item,pdf,cfg,baseRecord:base,figureChoice:'2',action:'partial:figures',
-    confirmFn:async()=>true,transport:async(...args)=>{started.resolve();await wait.promise;return {...await reply(...args),panels:'迟到结果'};}};
+    confirmFn:async()=>true,transport:async(...args)=>{started.resolve();await wait.promise;return {...await reply(...args),panels:[{name:'面板',observation:'迟到结果'}]};}};
   const task = c.runBackgroundTask(opts);
   await started.promise;
   assert.throws(()=>c.runBackgroundTask(opts));
