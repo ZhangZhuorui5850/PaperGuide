@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing git tag to publish (e.g. v0.3.6); leave empty to use v<manifest version>'
+        description: 'Existing tag on main (e.g. v0.3.25); blank selects the existing tag for main’s manifest version'
         required: false
         default: ''
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref }}
+  group: paperguide-release
   cancel-in-progress: false
 jobs:
   release:
@@ -29,25 +29,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check main ancestry and select the tagged source
+        id: source
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG=$(bash scripts/prepare_release.sh "$GITHUB_REF" "$INPUT_TAG")
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          git log -1 --oneline
       - name: Run offline tests and build verified XPI
         run: make build
       - name: Validate tag and prepare release assets
         id: assets
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
-          GITHUB_REF: ${{ github.ref }}
+          TAG: ${{ steps.source.outputs.tag }}
         run: |
           set -euo pipefail
           VERSION=$(python3 -c "import json; print(json.load(open('src/manifest.json', encoding='utf-8'))['version'])")
-          TAG="${INPUT_TAG}"
-          if [ -z "$TAG" ]; then
-            if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-              TAG="${REF_NAME}"
-            else
-              TAG="v${VERSION}"
-            fi
-          fi
           SRC_XPI="dist/PaperGuide-${VERSION}-dev.xpi"
           REL_XPI="dist/PaperGuide-${VERSION}.xpi"
           cp "$SRC_XPI" "$REL_XPI"
@@ -68,7 +68,7 @@ jobs:
             echo "update_url=${UPDATE_URL}"
           } >> "$GITHUB_OUTPUT"
           cat dist/SHA256SUMS.txt
-      - name: Create or update GitHub Release
+      - name: Publish new release or reuse existing assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.assets.outputs.tag }}
@@ -79,9 +79,9 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$XPI" dist/SHA256SUMS.txt --clobber
+            echo "Verifying existing $TAG without replacing its assets"
           else
-            gh release create "$TAG" "$XPI" dist/SHA256SUMS.txt \
+            gh release create "$TAG" --verify-tag "$XPI" dist/SHA256SUMS.txt \
               --title "PaperGuide ${VERSION}" \
               --notes "$(printf '## 安装与升级\n1. 已安装 `0.3.6` 及以上版本的用户可在 **Zotero 10** → `工具` → `插件` → 右上角齿轮 → `检查更新` 自动升级。\n2. 首次安装或从 `0.3.5` 及更早版本升级：下载下方附件中的 `PaperGuide-%s.xpi`，打开 **Zotero 10** → `工具` → `插件` → 右上角齿轮 → `从文件安装插件` 选择该 `.xpi` 即可就地升级（保留现有设置与缓存）。\n3. 在 `工具 → PaperGuide → 阅读设置` 中选择 API 服务并设置密钥即可使用。\n\n## SHA-256\n`%s`\n\n完整变更见 [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md)。\n' "$VERSION" "$SHA" "$REPO" "$TAG")"
           fi
@@ -101,6 +101,9 @@ jobs:
             echo "Published XPI SHA-256 mismatch: expected=${EXPECTED_SHA} actual=${ACTUAL_SHA}" >&2
             exit 1
           fi
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+            "${DOWNLOAD_URL%/*}/SHA256SUMS.txt" -o dist/published-sha256.txt
+          cmp dist/SHA256SUMS.txt dist/published-sha256.txt
           curl -fsSLI --retry 5 --retry-delay 3 --retry-all-errors "$INFO_URL" >/dev/null
           echo "Verified published XPI (${ACTUAL_SHA}) and release page (${INFO_URL})"
       - name: Generate and verify updates.json for GitHub Pages

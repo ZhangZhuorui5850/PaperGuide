@@ -20,6 +20,7 @@ test:
 	node tests/pdf-preview-test.cjs
 	node tests/workflow-test.cjs
 	python3 -m unittest tests/update-manifest-test.py
+	bash tests/release-source-test.sh
 
 build: test
 	python3 scripts/build.py
