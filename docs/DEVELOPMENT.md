@@ -6,7 +6,7 @@
 
 | 文件或符号 | 职责 |
 |---|---|
-| src/manifest.json | ID（`paperguide@local.zotero`）、版本（`0.3.17`）、Zotero 10 兼容范围与 GitHub Pages 原生更新清单地址（`https://zhangzhuorui5850.github.io/PaperGuide/updates.json`） |
+| src/manifest.json | ID（`paperguide@local.zotero`）、版本（`0.3.25`）、Zotero 10 兼容范围与 GitHub Pages 原生更新清单地址（`https://zhangzhuorui5850.github.io/PaperGuide/updates.json`） |
 | src/window.xhtml | 预览窗口（含离线 KaTeX 样式）、任务中心栏（`#taskBar` / 非模态 `#confirmBox` / `#queueBox`）、本地历史面板（`#historyBox`）、设置表单、动态提示词迁移提示条、离线重排与分模块刷新控件 |
 | src/lib/anchors.js | 组合/跨页/附录公式编号解析、正文引用与图表前缀防碰撞、多目标取证、离线重验（`PG_Anchors`） |
 | src/lib/math.js | HTML 转义防 XSS、`$...$`/`$$...$$`/`\(...\)`/`\[...\]` 解析与扩大化 Zotero 10 原生数学节点（`<span class="math">` / `<pre class="math">`）、货币/URL/蛇形变量保护、可读降级、中英文空格（`PG_Math`） |
@@ -37,10 +37,10 @@
 
 ## 隔离 Zotero 原生自动更新测试
 
-在根目录执行 `python3 scripts/test_update.py`（需先执行 `make build` 生成 `dist/PaperGuide-0.3.17-dev.xpi`，零外部网络请求、不碰日常库）：
+在根目录执行 `python3 scripts/test_update.py`（需先执行 `make build` 生成 `dist/PaperGuide-0.3.25-dev.xpi`，零外部网络请求、不碰日常库）：
 - Phase 1：启动本机 `127.0.0.1` 临时 HTTP 服务，在独立 Zotero 10 配置目录中用 `scripts/update_manifest.py` 生成真实 `updates.json`，依次实测发现并就地升级 `0.3.6` → `0.3.6.1` 且逐字节保留 `settings.json`/`history.json`/`index.json`、篡改 SHA-256 被 Zotero 拒绝（`ERROR_INCORRECT_HASH`）、不兼容 Zotero `11.0–11.*` 被跳过、混合清单正确选择兼容版本 `0.3.6.2` 升级。
 - Phase 2：对同一隔离配置冷重启，确认升级后版本保持启用、菜单已注册且原有设置完好。
-- Phase 3：在另一全新隔离配置中保持默认 `extensions.checkUpdateSecurity = true`，安装未修改的 `dist/PaperGuide-0.3.17-dev.xpi`，确认 HTTPS `update_url` 通过 Zotero 安全检查并正常激活。
+- Phase 3：在另一全新隔离配置中保持默认 `extensions.checkUpdateSecurity = true`，安装未修改的 `dist/PaperGuide-0.3.25-dev.xpi`，确认 HTTPS `update_url` 通过 Zotero 安全检查并正常激活。
 
 ## 隔离 Zotero 测试
 
@@ -58,3 +58,11 @@ python3 scripts/testprofile.py "/path/to/raissi-2019.pdf"
 先提交源码和测试，明确兼容范围。检查本地建卡、两种保存、缓存命中、取消、无 PDF、多附件、旧设置、错误恢复。新增真实 API 测试单独确认资料范围与预算。升级版本后构建、核对 ZIP 白名单并留存哈希。修复交付默认直接安装到日常 Zotero 并核验，除非用户限定只改源码、测试或打包。保持插件 ID 不变。后续优先将纯响应解析与渲染拆出可单测模块，同步更新打包白名单和测试配置脚本。
 
 逐图回归见 tests/workflow-test.cjs 的 figureRegression。auditFigureSections 核验回答，arrangeFigure 在展示时读取本地表格，预览 DOM 单独折叠，保存使用完整 HTML。检查无图例、表号重复、不同主题、列表及百分号反例。旧缓存只读，不补造已丢弃的原文。
+
+## 标签发布与恢复
+
+1. 在 `main` 验收并推送版本提交，确认 [PaperGuide checks](https://github.com/ZhangZhuorui5850/PaperGuide/actions/workflows/checks.yml) 通过。普通分支推送只运行检查。
+2. 在已验收的提交上创建与 manifest 版本对应的标签，只推送该标签。例如版本号为 `X.Y.Z` 时，执行 `git tag -a vX.Y.Z -m "PaperGuide vX.Y.Z"` 和 `git push origin vX.Y.Z`。不要移动已发布标签。
+3. [发布工作流](../.github/workflows/release.yml) 拉取完整历史。[来源检查](../scripts/prepare_release.sh) 要求版本标签指向 `origin/main` 历史中的提交，且标签与该提交的 manifest 匹配。按标签构建、测试并核验 XPI。已有 Release 只读核验 XPI 和 SHA256SUMS.txt，内容不一致时停止。源码修复应使用新版本。
+4. 在 GitHub 的 Settings → Environments → github-pages 中，保留 Selected branches and tags，分别设 Branch `main` 与 Tag `v*`。仓库环境按触发来源授权。标签匹配和提交祖先校验分别由环境与工作流执行。
+5. 同时检查 Release 和 Pages 两个任务。若仅 Pages 失败，修复原因后优先重跑失败任务。制品过期时，在 [PaperGuide release](https://github.com/ZhangZhuorui5850/PaperGuide/actions/workflows/release.yml) 选择 Run workflow、分支 `main`，输入已有标签。留空会查找 main 清单版本对应的已有标签。核对公网 [updates.json](https://zhangzhuorui5850.github.io/PaperGuide/updates.json) 的版本、下载地址和 SHA-256，并验证旧版本条目仍在。
