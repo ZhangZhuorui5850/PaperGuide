@@ -12,9 +12,9 @@
 
 [PG-006 正文 PDF 选择器](docs/PG-006-pdf-picker.md) · 0.3.3 隔离测试通过，日常 Zotero 已加载并启用，日常菜单待目视复核。
 
-[PG-004 导读优化](docs/PG-004-note-quality-and-math-polish.md) · main 已发布 [v0.3.17](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.17)（汇总 0.3.7–0.3.17 精选导读、逐图解读、高清裁图、图注召回、核验去误杀与思考模式截断保护）。跨页断词核验源码已修复，未发版。[12 篇独立论文复验](docs/PG-004-note-quality-and-math-polish.md#独立论文复验2026-12-26)完成，组合方案、增量正号兼容和同页图号限制已在 main 实施并完成[跨领域验证](docs/PG-004-note-quality-and-math-polish.md#跨领域逐图验收2026-12-26)，未发布。已与 PG-008 至 PG-011 完成[合并验收](https://github.com/ZhangZhuorui5850/PaperGuide/pull/1)，逐图专项仍暂停。
+[PG-004 导读优化](docs/PG-004-note-quality-and-math-polish.md) · main 已发布 [v0.3.17](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.17)（汇总 0.3.7–0.3.17 精选导读、逐图解读、高清裁图、图注召回、核验去误杀与思考模式截断保护）。跨页断词核验源码已修复，未发版。[12 篇独立论文复验](docs/PG-004-note-quality-and-math-polish.md#独立论文复验2026-12-26)完成，组合方案、增量正号兼容和同页图号限制已在 main 实施并完成[跨领域验证](docs/PG-004-note-quality-and-math-polish.md#跨领域逐图验收2026-12-26)，未发布。已与 PG-008 至 PG-011 完成[合并验收](https://github.com/ZhangZhuorui5850/PaperGuide/pull/1)，整合版 0.3.25 已在日常 Zotero 安装并验证，逐图专项仍暂停。
 
-当前已发布版本 `0.3.17`。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
+日常安装版 `0.3.25`，当前公开发布版本 `0.3.17`。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
 
 ## 任务管理、公式渲染与稳定性 · 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2（已完成）
 
