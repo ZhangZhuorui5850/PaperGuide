@@ -2,9 +2,134 @@
 
 ## 未发布
 
+- PG-004 与 PG-008 至 PG-011 已完成[联合验收](docs/PG-004-note-quality-and-math-polish.md#跨领域逐图验收2026-12-26)。以下逐图改进尚未安装到日常 Zotero。
+
 - PG-004 逐图引用在总预算内合并并补全后文，提示逐项配对正文证据并区分同页图号，兼容明确提高量省略正号。
 
 - PG-004 修复跨页正文换行被压平后，正确合并断词的逐图引文被误隐藏的问题。
+
+## 0.3.24 · 2026-12-26（PG-011 升级为方案 3 · 可拖动 & 钉住浮泡 · 本地版，未公开发布）
+
+按用户从 4 款交互式原型中选定的**方案 3**，将 [PG-011](docs/PG-011-pdf-page-preview-popup.md) 的居中模态弹窗重构为无遮罩、锚定链接的**可拖动 & 钉住浮泡（Pin-able Floating Bubble）**：
+
+### 用户可见变化
+- **无全屏黑遮罩 · 锚定链接弹出（`src/lib/pdf-preview.js`、`src/bootstrap.js`）**：
+  - 点击任意 `PDF 第 N 页` 时紧贴链接带小尖角弹出浮泡；在 Zotero 主窗口右侧窄栏中自动跨越 iframe 坐标向左伸出至空白区域（带右向尖角），不遮挡笔记也不被窄栏裁切。
+  - **可拖动 & 可调大小**：按住顶部蓝雾标题栏可自由拖到任意位置，按住右下角手柄可自由拉伸宽高，适应各种图表与整页公式阅读需求。
+  - **📌 钉住边看边写**：点击「📌 钉住」后边框钴蓝高亮，点笔记正文写批注、滚动都不会收起浮泡，且焦点不在浮泡内时不抢占 `+`/`-`/`0` 按键输入；钉住态点击其他 `PDF 第 N 页` 链接会在原地无缝切换新图/新页。未钉住时点浮泡外任意区域（含笔记正文）或按 `Esc` 立即收起。
+  - 完整保留 `局部高清 / 高清整页` 一键秒切、紧凑缩放（`−`/`适应`/`+`、`Cmd/Ctrl+滚轮`、放大拖拽平移）、「打开第 N 页」主按钮、`⌘/Ctrl + 单击` 直跳、亮/暗色自适应、`annotationMode: 0`（无私人批注）与普通手写笔记零误伤。
+
+### 兼容性与验证范围
+- **已验证（离线单测 + 隔离 Zotero 10 + Better Notes `3.3.6` 真机实测与 2x 截屏，0 外部 API 请求）**：
+  - `tests/pdf-preview-test.cjs` 新增 `computeBubblePlacement` 与方案 3 钉住/跨 iframe 外部点击收起回归，`make build` 全绿通过（18 文件白名单）。
+  - 隔离 Zotero 10 + Better Notes `3.3.6` 真机实测 `PG011_S3_ALL_PASSED`：验证右侧栏向左弹出（`arrow=right`）、拖拽移动、📌 钉住后点正文不关闭且点公式原地无缝切换、取消钉住点正文即关闭、预览窗带底向尖角弹出、普通笔记零误伤与 `shutdown()` 零残留，4 张 2x Retina 亮/暗色截屏核验达标。
+- **安装包摘要、日常库状态与回滚路径**：
+  - `dist/PaperGuide-0.3.24-dev.xpi` SHA-256：`86445bfc7124fb2e4ad6c17f824d177424335a22812ca8e8b86f576a09fc2c2d`。
+  - **已安装并启用至本机日常 Zotero 10**（`0.3.24`，`active: true`，8 份用户 JSON 哈希零变动）。
+  - 旧版 `0.3.23` XPI 与扩展索引已备份至 `.local/backup-0.3.23-pre-0.3.24/`，随时可安全回滚。
+
+## 0.3.23 · 2026-12-26（PG-011 PDF 第 N 页链接轻弹窗预览 · 本地版，未公开发布）
+
+完成 [PG-011](docs/PG-011-pdf-page-preview-popup.md)：在 PaperGuide 预览窗与 Zotero 10 笔记编辑器中为所有 `PDF 第 N 页` 链接提供本地按需高清轻弹窗预览，0 外部网络调用、0 笔记 HTML 改动（历史 PaperGuide 笔记直接生效）、强制 `annotationMode: 0` 排除私人批注：
+
+### 用户可见变化
+- **双端全锚点轻弹窗预览（`src/lib/pdf-preview.js`、`src/bootstrap.js`、`src/lib/render.js`）**：
+  - 覆盖 PaperGuide 预览窗及 Zotero 10 笔记编辑器（主窗右侧栏、独立笔记窗、PDF 侧栏、Better Notes `3.3.6` 共存环境）；弹窗统一挂载于顶层宿主窗口，在窄侧栏中也能宽敞展示高清内容，且物理隔离于 `.primary-editor` 绝不改写笔记 HTML 或破坏撤销栈。
+  - **图类锚点**（重点图表、逐图解读、图注定位）优先展示局部高清裁图并预填整页缓存，可一键在「局部高清 / 高清整页」间秒切（定位不到独立图框时自动降级展示高清整页并提示）；**公式、表格、推荐阅读路线与代表文献线索**直接展示高清整页。
+  - **方案 A 交互**：左键单击 `PDF 第 N 页` 直接打开轻弹窗；`Cmd + 单击`（macOS）/ `Ctrl + 单击` 直接跳转原 PDF；右键菜单或键盘方向键移入仍可编辑链接文字；弹窗内提供「在 PDF 中打开第 N 页」主按钮、缩放（`−`/`适应`/`+`、`Cmd/Ctrl+滚轮`、放大拖拽平移）、亮/暗色自适应与 `Esc`/遮罩关闭。
+  - **隐私与零误伤**：强制 `annotationMode: 0` 排除私人批注；附件缺失、页码越界或渲染失败时展示明确中文提示卡片与「重试渲染 / 直接打开 PDF」降级按钮；普通用户手写笔记链接及扉页无页码 `PDF` 链接 100% 不拦截；停用/关闭插件时彻底清理事件监听、弹窗节点、样式与内存 LRU 缓存。
+
+### 兼容性与验证范围
+- **设置与缓存兼容**：100% 兼容旧版 `settings.json`、`index.json`、`history.json`、缓存与全部历史已保存子笔记（即使关闭 PG-010 笔记界面美化，PG-011 预览功能仍可用）。
+- **已验证（离线单测 + 全套回归 + 隔离 Zotero 10 真机实测，0 外部 API 请求）**：
+  - 新增 `tests/pdf-preview-test.cjs` 7 组离线与 VM 集成测试，`make build` 全绿通过（18 文件白名单逐字节校验）。
+  - 隔离 Zotero 10 全流程 E2E（22 页期刊版 Raissi PDF，模拟传输）全绿通过 `done`。
+  - 隔离 Zotero 10 + Better Notes `3.3.6` 并存真机实测 `PG011_ALL_PASSED`：实测主窗右侧栏 `Fig. 1` 局部高清裁图（`2200×1349`）及一键切整页（`101ms`、`1269×1732`）、公式/表/阅读路线直出整页、弹窗跳 PDF 与 `Cmd+单击` 直跳、缺失附件降级错误态、笔记 HTML 逐字节零改写、普通笔记零误伤、独立笔记窗与 PaperGuide 预览窗双端生效及 `shutdown()` 零残留，并通过 6 张 2x Retina 亮/暗色截屏复核。
+- **安装包摘要、日常库状态与回滚路径**：
+  - `dist/PaperGuide-0.3.23-dev.xpi` SHA-256：`130ca101630dbf7416971d9b09d16b61ad89c78bd8b29cee36cfaf6672538de9`。
+  - **已安装并启用至本机日常 Zotero 10**（`0.3.23`，`active: true`，8 份用户 JSON 哈希零变动）。
+  - 旧版 `0.3.22` XPI 与扩展索引已备份至 `.local/backup-0.3.22-pre-0.3.23/`，随时可安全回滚。
+
+## 0.3.22 · 2026-12-26（PG-010 像素级视觉精修 · 本地版，未公开发布）
+
+基于日常 Zotero 10 + Better Notes 真机截图完成 [PG-010](docs/PG-010-zotero-note-editor-redesign.md) 终轮 6 项像素级精修：
+
+- **消除 Better Notes `[H2]`/`[H3]` 徽章压线穿模**：对 `h2::before` 与 `h3::before` 外移补偿（`translateX(-18px)` / `translateX(-14px)`），让 `[H1]`、`[H2]`、`[H3]` 在左侧边栏垂直排成一条笔直基准线。
+- **扉页元信息瑞士网格左对齐**：扉页标签 `strong:first-child` 固定 `min-width: 4.5em`，2/3/4 字字段的右侧值精确垂直对齐。
+- **消除左边框圆角弯钩 & `h3` 胶囊竖标**：`h2` 节带与独立摘要 `blockquote`（含预览窗摘要/确认卡）收紧左侧圆角为 `3px`/`4px` 消除弯钩畸变；`h3` 改用与文字高度精准居中对齐的 `3px × 14px` 胶囊竖标，告别穿透底线尾巴。
+- **展板卡片序号与柔和微交互**：`ol > li::marker` 升级为钴蓝等宽序号，卡片悬停边框提亮与柔影浮起、PDF 胶囊悬停钴蓝反馈，完整尊重 `prefers-reduced-motion`。
+- **验收与安装**：Better Notes `3.3.6` 并存真机 2x Retina 截屏核验达标，`make build` 与隔离 Zotero 10 全流程 E2E 全绿通过；`dist/PaperGuide-0.3.22-dev.xpi` SHA-256 `bbcaa3dd135826a3a720b675e6f0fe5c8cbb6845c037dff19f604018ed442f16`，已备份 `0.3.21` 至 `.local/backup-0.3.21-pre-0.3.22/` 并安全安装启用至日常 Zotero（`0.3.22`、`active: true`、8 份用户 JSON 哈希零变动）。
+
+## 0.3.21 · 2026-12-26（PG-010 复用编辑器挂载修复 · 本地版，未公开发布）
+
+修复 [PG-010](docs/PG-010-zotero-note-editor-redesign.md) `0.3.20` 在日常 Zotero 主窗口右侧栏及 Better Notes 复用 `<note-editor>` iframe 时未触发样式注入的问题：
+
+- **补齐三路编辑器挂载钩子（`src/bootstrap.js`）**：安全包装 `Zotero.Notes.registerEditorInstance`（停用/关闭时自动还原原始引用，与 Better Notes 和平共存），同时在启动与开关切换时遍历所有打开窗口中的既有 `<note-editor>` iframe（不再仅依赖 `document-element-inserted`），彻底覆盖主窗右侧栏、独立笔记窗、PDF 侧栏与 Better Notes 工作区。
+- **已验证（Better Notes 3.3.6 并存真机主窗右侧栏实测 + 离线回归 + 隔离 Zotero 10 全流程 E2E）**：
+  - 隔离 Zotero 10 同时启用 Better Notes `3.3.6` 与 PaperGuide `0.3.21`，实测在主窗口右侧栏选中 PaperGuide 笔记即刻生效（`tag=1`、`h2Bg=rgba(27, 69, 228, 0.085)`、`h2PadLeft=14px`、`liRadius=10px`），切换至普通手写笔记立即卸载（`tag=null`），切回立即恢复（`tag=1`）。
+  - `make build` 与隔离 Zotero 10 全流程 E2E 全部通过（`done`）。
+  - `dist/PaperGuide-0.3.21-dev.xpi` SHA-256：`749f58ae0909eff93e693dd41a14bf99cb73efc0a7855ea80498e2a2e4bbc428`，已备份 `0.3.20` 至 `.local/backup-0.3.20-pre-0.3.21/` 并安装启用至日常 Zotero（`0.3.21`、`active: true`、8 份用户 JSON 哈希零变动）。
+
+## 0.3.20 · 2026-12-26（PG-010 本地版，未公开发布）
+
+完成 [PG-010](docs/PG-010-zotero-note-editor-redesign.md) 方案 A+B：彻底修复 Zotero 10 笔记编辑器真实渲染中的 2 列表格 50/50 均分与零间距拥挤问题，并新增可开关的 Zotero 10 笔记编辑器出版级样式增强，让用户直接在 Zotero 笔记里获得出版级视觉体验（不改动数据库 HTML、模型逻辑、缓存格式或提示词）：
+
+### 用户可见变化
+- **方案 A · 纯 HTML 兜底修复（`src/lib/render.js`）**：扉页元信息表与关键术语表回归满宽单列卡片结构，彻底解决 Zotero 10 忽略 `data-colwidth` 导致的半屏空白问题；重点图表/公式与逐图解读移除嵌套空心圆点 `<ul>`，改为清爽独立段落 `<p>`；大节标题增加克制统一的印刷节标 `§ ` 恢复无样式环境下的章节锚点。
+- **方案 B · Zotero 10 笔记编辑器原生出版级美化（`src/lib/render.js`、`src/bootstrap.js`、`src/lib/prompts.js`）**：
+  - 自动识别并在 Zotero 10 主窗右侧栏、独立笔记窗与 PDF 阅读器侧栏中为 PaperGuide 笔记（含历史旧笔记）实时注入出版级样式，**普通用户手写笔记 100% 不受影响**；绝不改写笔记数据库内容或干扰光标/撤销栈。
+  - 在 Zotero 笔记编辑器内直接呈现：折纸书签渐变发丝顶饰带、学术衬线大标题、去 `#ccc` 灰框圆角扉页卡片（修复英文单词断字与单元格叠色）、暖羊皮纸左琥珀竖线独立摘要卡、拉开字阶的 `h2`/`h3` 节带（覆盖 Zotero `padding-left:0!important`）、展板卡片化的图表/公式/阅读路线列表、温润纸面 `<math-display>` KaTeX 公式舞台、钴蓝 PDF 跳转胶囊与虚线稿纸感手写区；原生适配亮色/深色模式与窄侧栏。
+  - 设置新增向下兼容开关 `笔记界面美化=开启`（默认开启，可随时改为 `关闭` 实时生效无需重启）。
+
+### 兼容性与验证范围
+- **设置与缓存兼容**：100% 兼容旧版 `settings.json`、`index.json`、`history.json` 与全部已有缓存及历史已保存子笔记。
+- **已验证（真实 Zotero 10 笔记编辑器 2 轮截屏自审 + 离线自动化 + 隔离 Zotero 10 全流程实测，0 外部 API 请求）**：
+  - 真实隔离 Zotero 10 笔记编辑器 2x Retina 截屏验证宽屏顶/中/底、430px 窄侧栏、热关闭美化纯 HTML 兜底态及普通用户笔记零误伤（`data-pg-note=null`）。
+  - `make build` 全绿通过（Node 24 全套单测 + 20 场景 `workflow-test.cjs` + 8 项 `update-manifest-test.py` + `window.xhtml` XML 校验 + 17 文件白名单逐字节比对）。
+  - 隔离 Zotero 10 真机全流程通过（`done`：`anchors [5,7,3,[5,6],5,10,15,null]`、`editor math=4 image=900x415`、`pg002-preview-katex ok count=9 display=2 size=97x21 btnBg=rgb(255, 255, 255)`、`pg005-nonmodal-confirm ok httpCalls=1`）。
+- **安装包摘要、日常库状态与回滚路径**：
+  - `dist/PaperGuide-0.3.20-dev.xpi` SHA-256：`7b5a73f931a6f999d036f5f00d6b94a485419c8895124a31fcdd4e4cb6607168`。
+  - **已安装并启用至本机日常 Zotero 10**（`0.3.20`，`active: true`，8 份用户 JSON 哈希零变动）。
+  - 旧版 `0.3.19` XPI 与扩展索引已备份至 `.local/backup-0.3.19-pre-0.3.20/`，随时可安全回滚。
+
+## 0.3.19 · 2026-12-26（PG-009 本地版，未公开发布）
+
+完成 [PG-009](docs/PG-009-note-typography-and-ui-redesign.md) 生成笔记本身与阅读界面的双端协同出版级重塑，不改动模型逻辑、缓存格式、提示词、隐私边界或 Zotero 笔记 schema v9 兼容（旧缓存点「离线重排」0 联网即生效）：
+
+### 用户可见变化
+- **Zotero 10 笔记原生出版级排版重塑（`src/lib/render.js`）**：严格针对 Zotero 10 ProseMirror 真实 Schema 重写输出 HTML，彻底淘汰在 Zotero 中会退化为紧贴字边荧光涂抹的标题底色（`#eef9fd` / `#e9e1f7` / `#66cdaa` / `#afeeee` / `#87cefa`）、草绿单列元数据表与 20 余种视觉噪音 Emoji；升级为纯净论文主标题 + 2 列瑞士元数据表（利用 Zotero 原生 `data-colwidth="76"` 固定标签列宽）+ 独立 `<blockquote>` 摘要引言卡 + 亮暗双模式 WCAG 平衡语义色板 + 原生圆角 `<code>` 类型胶囊 + 嵌套 `<ul>` 结构化图表/公式/逐图要点（终结 `<br />` 文字墙）+ 双列词典术语表（`data-colwidth="180"`）+ 沉静石板灰斜体手写批注区。
+- **PaperGuide 阅读窗口奖项级交互升级（`src/window.xhtml`、`src/bootstrap.js`）**：新增顶部 2px 实时滚动阅读进度细线与滚动顶栏阴影、宽屏（`>= 1120px`）右侧悬浮章节大纲轨道（Sticky Outline Rail，随滚动同步激活、点击平滑跳转与焦点光晕）、扉页 `PAPER MONOGRAPH / SURVEY BRIEF` 眉标、编号延伸发丝线章节头、独立展板卡片化的重点图表与公式、竖线节点化的推荐阅读路线时间轴、暖琥珀局限提示框、虚线稿纸感手写工作区、逐图折叠面板条目计数，以及设置页宽屏像素级瑞士垂直对齐。
+
+### 兼容性与验证范围
+- **设置与缓存兼容**：100% 兼容旧版 `settings.json`、`index.json`、`history.json` 与全部已有缓存，无需迁移提示词。
+- **已验证（离线自动化 + 3 轮双端视觉自审 + 隔离 Zotero 10 模拟实测，0 外部 API 请求）**：
+  - 完成 3 轮双端可视化逐帧自审（Zotero 10 ProseMirror 亮色/深色/400px 窄侧栏 + PaperGuide 宽屏顶/中/底/手写区/640px 窄窗/宽屏设置/任务确认与队列）。
+  - `make build` 全套离线回归通过（Node 24 全套单测含 PG-009 排版契约守护、20 场景 `workflow-test.cjs`、8 项 `update-manifest-test.py`、`window.xhtml` XML 校验与 17 文件逐字节打包校验）。
+  - 隔离 Zotero 10 真机全流程通过（`done`：`anchors [5,7,3,[5,6],5,10,15,null]`、`editor math=4 image=900x415`、`pg002-preview-katex ok count=9 display=2 size=97x21 btnBg=rgb(255, 255, 255)`、`pg005-nonmodal-confirm ok httpCalls=1`）。
+- **安装包摘要、日常库状态与回滚路径**：
+  - `dist/PaperGuide-0.3.19-dev.xpi` SHA-256：`645c5f18b3f30195c6630a5e203f2c73d59079630f23abd57430127c203ebb89`。
+  - **已安装并启用至本机日常 Zotero 10**（`0.3.19`，`active: true`，8 份用户 JSON 文件哈希零变动）。
+  - 旧版 `0.3.18` XPI、`extensions.json` 与 `addonStartup.json.lz4` 已备份至 `.local/backup-0.3.18-pre-0.3.19/`，随时可安全回滚。
+
+## 0.3.18 · 2026-12-26（PG-008 本地版，未公开发布）
+
+完成 [PG-008](docs/PG-008-editorial-ui-polish.md) 阅读窗口与前端排版视觉重塑（Editorial Scholar Atelier 风格），不改动模型逻辑、缓存格式、隐私边界或 Zotero 笔记 schema v9 结构：
+
+### 用户可见变化
+- **品牌一体色彩与瑞士网格排版**：统一全窗口视觉语言为温润亚麻纸底、深靛墨色与印刷级钴蓝焦色（呼应 PaperGuide 折纸书签图标），顶栏、状态条、任务中心、历史抽屉、纸面与底栏共用同一垂直对齐基线；预览纸面与设置卡片顶部增加折纸书签渐变细饰带与多层纸面光影。
+- **出版级双语排印与导读纸面精修**：主阅读区居中收束至黄金阅读测宽（`880px`），论文题名采用系统学术衬线字体栈，元数据表与摘要块升级为精致扉页卡片，节标题改用左饰条微透眉标，PDF 跳转链升级为钴蓝引用胶囊，统一语义徽章细边与基线，消除 `<details>` 逐图面板展开后的多余首行空隙。
+- **导航激活态、定制控件与清晰操作层级**：顶栏切换器升级为胶囊分段导航并同步 `aria-current="page"` / `aria-pressed` 激活状态；全部 `<select>` 采用离线极简 SVG 折线箭头；底部操作栏区分辅助动作、钴蓝主生成按钮、组合式刷新控件与松柏翠启用态「新建子笔记」按钮；活跃任务徽章新增呼吸脉冲指示点并支持 `prefers-reduced-motion`；窄屏响应式断点优化标题、工具条与底栏布局，杜绝孤立掉行与水平溢出。
+
+### 兼容性与验证范围
+- **设置与缓存兼容**：100% 兼容旧版 `settings.json`、`index.json`、`history.json` 与全部已有缓存，无需迁移提示词。
+- **已验证（离线自动化 + 多轮视觉自审 + 隔离 Zotero 10 模拟实测，0 外部 API 请求）**：
+  - 完成 4 轮 × 7 视图离线渲染逐帧视觉自审（桌面导读扉页/正文公式与折叠面板/表格与手写区、任务确认+队列+历史、设置页+迁移条、640px 窄窗+展开 PDF 列表）。
+  - `make build` 全套离线回归通过（Node 24 全套单测、20 场景 `workflow-test.cjs`、8 项 `update-manifest-test.py`、`window.xhtml` XML 校验与 17 文件逐字节打包校验）。
+  - 隔离 Zotero 10 真机通过 `picker-only`（`PG-006 done`）与完整全流程（`done`，含 `pg002-preview-katex ok count=9 display=2 size=97x21 btnBg=rgb(255, 255, 255)`、`pg005-nonmodal-confirm ok httpCalls=1`）。
+- **安装包摘要、日常库状态与回滚路径**：
+  - `dist/PaperGuide-0.3.18-dev.xpi` SHA-256：`4ed61579a6ba3c0b278a1d3e4a4308fdf6177204f66cc7c13d8c901531fa179f`。
+  - **已安装并启用至本机日常 Zotero 10**（`0.3.18`，`active: true`，8 份用户 JSON 文件哈希零变动）。
+  - 旧版 `0.3.17` XPI、`extensions.json` 与 `addonStartup.json.lz4` 已备份至 `.local/backup-0.3.17-pre-0.3.18/`，随时可安全回滚。
 
 ## [0.3.17](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.17) · 2026-12-26（PG-004 导读质量、逐图解读与核验收敛发布）
 

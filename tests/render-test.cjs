@@ -338,10 +338,17 @@ async function testFullV2PaperNote() {
   assert(!html.includes('<strong>读法/变量：</strong>') && !html.includes('<strong>支持结论：</strong>'), 'legacy colon-inside-strong labels must be removed');
   assert(!COMMONMARK_RIGHT_FLANKING_RE.test(html), 'full paper HTML must never trigger CommonMark §6.2 right-flanking entity escape');
 
-  // Badge trailing spaces (prevent Zotero/Markdown adhesion)
-  assert(html.includes('margin-right:2px;">数值计算</span> 提出'), 'paperType badge must be followed by an explicit ASCII space');
-  assert(html.includes('margin-right:2px;">公式</span> <a href='), 'equation kindBadge must be followed by an explicit ASCII space');
-  assert(html.includes('margin-right:2px;">图</span> <a href='), 'figure kindBadge must be followed by an explicit ASCII space');
+  // Badge trailing spaces (prevent Zotero/Markdown adhesion) using native Zotero <code> pills
+  assert(html.includes('<code>数值计算</code> 提出'), 'paperType badge must use <code> followed by an explicit ASCII space');
+  assert(html.includes('<code>公式</code> <a href='), 'equation kindBadge must use <code> followed by an explicit ASCII space');
+  assert(html.includes('<code>图</code> <a href='), 'figure kindBadge must use <code> followed by an explicit ASCII space');
+  // PG-010: Zotero ProseMirror native editorial structure checks (no fluorescent h1/h2 bg, full-width single-col frontmatter never split 50/50, standalone abstract blockquote, clean paragraph visual items without nested bullet clutter, full-width dictionary terms, NOTE_EDITOR_CSS exported)
+  assert(!/<h[12][^>]*background-color/i.test(html), 'h1/h2 must NOT emit background-color that degrades into tight highlighter strips in Zotero');
+  assert(!html.includes('data-colwidth="76"'), 'frontmatter table must be single-column full-width so Zotero 10 never splits it 50/50');
+  assert(html.includes('</tbody></table><blockquote><p><strong>中文摘要</strong>'), 'abstract must render as standalone editorial blockquote immediately after frontmatter table');
+  assert(html.includes('<p><strong>变量与含义</strong>：'), 'structured visual details must render as clean standalone <p> items without nested hollow bullets');
+  assert(!html.includes('<ul><li><p><strong>变量与含义</strong>：'), 'structured visual details must not wrap sub-items in nested <ul>');
+  assert(typeof Render.NOTE_EDITOR_CSS === 'string' && Render.NOTE_EDITOR_CSS.includes('html[data-pg-note="1"]') && Render.NOTE_EDITOR_CSS.includes('prefers-color-scheme: dark') && Render.NOTE_EDITOR_CSS.includes('math-display'), 'NOTE_EDITOR_CSS must export scoped light/dark Zotero 10 editor theme');
 
   // Embedded crop appears ONLY for verified visual when 嵌入关键原图=开启
   assert(html.includes('src="' + VALID_TINY_PNG_URI + '"'), 'verified visual with clip should render img');
@@ -365,7 +372,7 @@ async function testFullV2PaperNote() {
   assert(html.includes('<p>作者设计了连续时间与离散时间两类算法'), 'second paragraph of translated abstract should be in <p>');
 
   // Multi-line limits rendered as <ul>
-  assert(html.includes('<h3>⚠️ 局限与边界条件</h3><ul><li><p>高维时空域配点计算开销随维度迅速上升</p></li>'), 'multi-line limits should render as <ul>');
+  assert(html.includes('<h3>局限与边界条件</h3><ul><li><p>高维时空域配点计算开销随维度迅速上升</p></li>'), 'multi-line limits should render as <ul>');
 
   // Narrow-sidebar typography: overflow-wrap:anywhere ONLY on 直达 cell
   const anywhereCount = (html.match(/overflow-wrap:anywhere/g) || []).length;
@@ -379,9 +386,9 @@ async function testFullV2PaperNote() {
   assert(html.includes('页码链接仅表示原文位置匹配，推导与结论请回原文核对'), 'honesty disclaimer should appear in footer');
 
   // Original abstract preserved at bottom as independent <h2> (sibling of 个人总结, not nested under it)
-  assert(html.includes('<h2 style="color:#436363;background-color:#eef3f3;">📄 摘要原文</h2><hr />'), 'original abstract must be promoted to independent <h2>');
-  assert(!html.includes('<h3 style="color:#436363;">📄 摘要原文</h3>'), 'original abstract must no longer be <h3>');
-  assert(html.indexOf('📄 摘要原文') > html.indexOf('研究核心'), 'original abstract should be at the bottom');
+  assert(html.includes('<h2 style="color:#6b788e;">§ 摘要原文</h2><hr />'), 'original abstract must be promoted to independent <h2>');
+  assert(!html.includes('<h3>摘要原文</h3>'), 'original abstract must no longer be <h3>');
+  assert(html.indexOf('摘要原文') > html.indexOf('研究核心'), 'original abstract should be at the bottom');
 
   // Handwritten section checks (default compact vs explicit full)
   assert(!hands[0].includes('<p>　</p>'), 'full paper handwritten section must not have redundant <p>　</p> spacers');
@@ -390,8 +397,8 @@ async function testFullV2PaperNote() {
   assert(!compactHands[1].includes('<p>　</p>'), 'compact review handwritten section must not have redundant <p>　</p> spacers');
   assert(!hands[0].includes('PINN') && !hands[0].includes('Burgers'), 'full handwritten section must never contain AI conclusions');
   assert(!compactHands[0].includes('PINN') && !compactHands[0].includes('Burgers'), 'compact handwritten section must never contain AI conclusions');
-  assert(html.includes('📜 研究核心') && html.includes('🔬 研究内容') && html.includes('🤔 个人总结'), 'paper handwritten headings preserved');
-  assert(html.includes('一句话定位与问题') && !html.includes('🔖 阅读决策'), 'default handwritten template must use compactHands');
+  assert(html.includes('研究核心</h2>') && html.includes('研究内容</h2>') && html.includes('个人总结</h2>'), 'paper handwritten headings preserved');
+  assert(html.includes('一句话定位与问题') && !html.includes('<h3>阅读决策</h3>'), 'default handwritten template must use compactHands');
 
   const htmlFullHands = await renderNoteHTML({
     topItem,
@@ -401,7 +408,7 @@ async function testFullV2PaperNote() {
     settings: Object.assign({}, settings, { '手写区模板': '完整' }),
     Zotero
   });
-  assert(htmlFullHands.includes('🔖 阅读决策') && htmlFullHands.includes('💧 数据'), '手写区模板=完整 must render full hands template');
+  assert(htmlFullHands.includes('<h3>阅读决策</h3>') && htmlFullHands.includes('<h3>数据</h3>'), '手写区模板=完整 must render full hands template');
   const compactH3Count = (compactHands[0].match(/<h3>/g) || []).length;
   const fullH3Count = (hands[0].match(/<h3>/g) || []).length;
   assert(compactH3Count >= 5 && compactH3Count <= 6 && fullH3Count === 15, 'compact paper hands should have 5-6 h3 sections while full has 15');
@@ -434,7 +441,7 @@ function testStructuresAndTargetLinks() {
     title: '训练流程',
     steps: ['构建网络', '自动微分', '联合优化']
   });
-  assert(flowCompact.includes('<p ') && flowCompact.includes('→') && flowCompact.includes('自动微分'));
+  assert(flowCompact.includes('<blockquote><p>') && flowCompact.includes('→') && flowCompact.includes('自动微分'));
 
   const flowLong = renderStructure({
     kind: 'flow',
@@ -542,7 +549,7 @@ async function testLegacyV1Record() {
   assert(html.includes('旧版译名'));
   assert(html.includes('旧版定位说明'));
   assert(html.includes('看图例与趋势'));
-  assert(html.includes('<h3>⚠️ 局限与边界条件</h3><p>仅测试了一维和二维问题。</p>'), 'single-line limit renders as <p>');
+  assert(html.includes('<h3>局限与边界条件</h3><p>仅测试了一维和二维问题。</p>'), 'single-line limit renders as <p>');
   assert(!html.includes('代表性文献线索'), 'empty papers omitted in paper mode');
 }
 
@@ -578,9 +585,9 @@ async function testReviewNoteAndEmptySections() {
   assert(html.includes('研究范围与领域脉络'));
   assert(html.indexOf('代表性文献线索') < html.indexOf('推荐阅读路线'));
   assert(html.includes('领域框架与分类思路'), 'review features heading');
-  assert(html.includes('📚 代表性文献线索'), 'review papers section');
+  assert(html.includes('<h3>代表性文献线索</h3>'), 'review papers section');
   assert(html.includes('zotero://open-pdf/library/items/PDFKEY01?page=8'), 'verified paper ref link');
-  assert(html.includes('📜 综述核心') && html.includes('🔬 技术路线与原始证据'), 'review handwritten headings');
+  assert(html.includes('综述核心</h2>') && html.includes('技术路线与原始证据</h2>'), 'review handwritten headings');
   assert(html.includes('分批阅读后综合'), 'multi-part notice in footer');
   // Empty sections must NOT emit empty headings!
   assert(!html.includes('关键术语与前置知识'), 'empty terms must be omitted');
@@ -602,9 +609,9 @@ async function testLocalOnlyAndAbstractOnly() {
   const localHtml = await renderNoteHTML({ topItem, pdf, review: false, record: null, settings: {}, Zotero });
   assert(localHtml.includes('本地已有中文题名'), 'local title translation shown');
   assert(localHtml.includes('本地已有中文摘要'), 'local abstract translation shown');
-  assert(localHtml.includes('#fff6e4'), 'yellow abstract row preserved');
-  assert(localHtml.includes('📜 研究核心'), 'handwritten section included');
-  assert(localHtml.includes('📄 摘要原文'), 'original abstract preserved');
+  assert(localHtml.includes('<blockquote><p><strong>摘要翻译</strong></p>'), 'standalone abstract blockquote preserved');
+  assert(localHtml.includes('研究核心</h2>'), 'handwritten section included');
+  assert(localHtml.includes('摘要原文</h2>'), 'original abstract preserved');
   assert(!localHtml.includes('AI 阅读导引'), 'local-only card must NOT include AI guide');
 
   // 2. Abstract-only mode (count = 0)
@@ -879,17 +886,17 @@ async function testPG004PolishFeatures() {
 
   const noteHtml = await renderNoteHTML({ topItem, pdf, review: false, record, settings: {}, Zotero });
 
-  // Soft evidence badges with tortoise-shell brackets and NO <strong> wrapping
+  // Soft evidence badges with tortoise-shell brackets and NO <strong> wrapping (dual-mode semi-transparent palette)
   assert(
-    noteHtml.includes('<span style="display:inline-block;background-color:#f5f0e6;color:#6e5220;padding:0 5px;border-radius:3px;font-size:12px;">〔作者主张〕</span>'),
+    noteHtml.includes('<span style="background-color:rgba(217,145,26,0.18);color:#b06d0c;">〔作者主张〕</span>'),
     '[作者主张] must render as soft amber badge'
   );
   assert(
-    noteHtml.includes('<span style="display:inline-block;background-color:#e6f4ee;color:#1b5e43;padding:0 5px;border-radius:3px;font-size:12px;">〔实验观测〕</span>'),
+    noteHtml.includes('<span style="background-color:rgba(25,135,84,0.18);color:#1f8a5b;">〔实验观测〕</span>'),
     '[实验观测] must render as soft green badge'
   );
   assert(
-    noteHtml.includes('<span style="display:inline-block;background-color:#efeaf8;color:#513975;padding:0 5px;border-radius:3px;font-size:12px;">〔AI 推断〕</span>'),
+    noteHtml.includes('<span style="background-color:rgba(115,85,200,0.18);color:#7055c8;">〔AI 推断〕</span>'),
     '[AI 推断] and [AI推断] must render as soft purple badge'
   );
   assert(!noteHtml.includes('<strong>〔') && !noteHtml.includes('<strong>['), 'evidence badges must never be wrapped in <strong>');
@@ -930,7 +937,7 @@ async function testPG004PolishFeatures() {
   const reviewCompactHtml = await renderNoteHTML({ topItem, pdf, review: true, record, settings: {}, Zotero });
   const reviewFullHtml = await renderNoteHTML({ topItem, pdf, review: true, record, settings: { '手写区模板': '完整' }, Zotero });
   assert(reviewCompactHtml.includes('定位、范围与分类维度') && !reviewCompactHtml.includes('① 路线与代表作'), 'default review note uses compactHands[1]');
-  assert(reviewFullHtml.includes('① 路线与代表作') && reviewFullHtml.includes('🧭 我的选题'), '手写区模板=完整 uses full review hands[1]');
+  assert(reviewFullHtml.includes('① 路线与代表作') && reviewFullHtml.includes('<h3>我的选题</h3>'), '手写区模板=完整 uses full review hands[1]');
   assert(!COMMONMARK_RIGHT_FLANKING_RE.test(reviewCompactHtml) && !COMMONMARK_RIGHT_FLANKING_RE.test(reviewFullHtml), 'review HTML must pass CommonMark guard');
 }
 

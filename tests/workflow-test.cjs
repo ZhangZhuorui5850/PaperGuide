@@ -2795,8 +2795,8 @@ async function runScenario18() {
   assert.ok(relayoutHtml.includes('〔作者主张〕'), 'Epistemic tags must render as clean soft badges without \\[ noise');
   assert.ok(relayoutHtml.includes('〔实验观测〕'));
   assert.ok(relayoutHtml.includes('〔AI 推断〕'));
-  assert.ok(/<h2[^>]*>📄 摘要原文<\/h2>/.test(relayoutHtml), 'Original abstract must be an independent <h2>');
-  assert.equal(relayoutHtml.includes('<h3>📄 摘要原文</h3>'), false);
+  assert.ok(/<h2[^>]*>(?:§\s*)?摘要原文<\/h2>/.test(relayoutHtml), 'Original abstract must be an independent <h2>');
+  assert.equal(relayoutHtml.includes('<h3>摘要原文</h3>'), false);
   // Compact hands by default (fewer h3 headings than full 15-heading template)
   const compactH3Count = (relayoutHtml.match(/<h3\b/gi) || []).length;
   const fullSettings = { ...cfgV3.settings, 手写区模板: '完整' };

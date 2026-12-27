@@ -8,6 +8,7 @@ test:
 	node --check src/lib/parse.js
 	node --check src/lib/render.js
 	node --check src/lib/tasks.js
+	node --check src/lib/pdf-preview.js
 	node --check tests/trial.js
 	node tests/verify.cjs
 	node tests/response-test.cjs
@@ -16,6 +17,7 @@ test:
 	node tests/prompts-parse-test.cjs
 	node tests/render-test.cjs
 	node tests/tasks-test.cjs
+	node tests/pdf-preview-test.cjs
 	node tests/workflow-test.cjs
 	python3 -m unittest tests/update-manifest-test.py
 

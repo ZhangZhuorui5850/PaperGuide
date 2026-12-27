@@ -33,6 +33,7 @@ names = (
     "lib/parse.js",
     "lib/render.js",
     "lib/tasks.js",
+    "lib/pdf-preview.js",
     *manifest["icons"].values(),
 )
 missing = [name for name in names if not (src / name).is_file()]

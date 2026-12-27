@@ -1,6 +1,6 @@
 # 开发与验证
 
-当前是原生 JavaScript + XHTML 的 Zotero 10 插件，无第三方运行依赖，发布包按白名单包含 17 个文件（`bootstrap.js`、`window.xhtml`、`manifest.json`、`icons/` 下 8 张 PNG 及 `lib/` 下 6 个纯模块）。没有单独服务器，无需运行旧 Swift 工具或安装其他 AI 插件。早期设计稿包含未采用的技术选型。
+当前是原生 JavaScript + XHTML 的 Zotero 10 插件，无第三方运行依赖，发布包按白名单包含 18 个文件（`bootstrap.js`、`window.xhtml`、`manifest.json`、`icons/` 下 8 张 PNG 及 `lib/` 下 7 个纯模块）。没有单独服务器，无需运行旧 Swift 工具或安装其他 AI 插件。早期设计稿包含未采用的技术选型。
 
 ## 代码导航
 
@@ -14,7 +14,8 @@
 | src/lib/parse.js | 宽松 JSON 归一化、动态结构与 `bbox` 校验、路线/图表去重、分模块合并、v2 缓存升级（`PG_Parse`） |
 | src/lib/render.js | 笔记排版（逐图计算域比对、逐项短引及数值检查、按页文复核百分误差表、精选或完整展示、证据分层、论文方法与证据优先、综述范围优先、技术信息置底、多目标页码链接、块级公式防 `<p><pre>` 嵌套、动态结构、可选裁片、紧凑手写区）与 schema v9 包装（`PG_Render`） |
 | src/lib/tasks.js | 单任务状态机、多论文串行队列、取消与迟到响应隔离、无 `%`/ETA 诚实进度格式化、无敏感字段快照与本地历史白名单/裁剪、通知文案与异常中断恢复（`PG_Tasks`） |
-| src/bootstrap.js | 模块加载、预览窗离屏 `note-editor` KaTeX 离线渲染器、动态任务/队列菜单、关窗三选一与退出分离、`Zotero.ProgressWindow` 后台通知、`history.json` 串行读写、原生 `cancellerReceiver` 中止、逐图独立缓存与发送确认、PDF 解析与无标注原图裁切、后台运行器、缓存索引、原生嵌入式图片保存 |
+| src/lib/pdf-preview.js | `zotero://open-pdf/...` 链接解析、图/表/公式/阅读路线锚点识别、单页图注匹配、内存 LRU 预览缓存、方案 A 点击分类与亮/暗色轻弹窗样式（`PG_PdfPreview`） |
+| src/bootstrap.js | 模块加载、预览窗离屏 `note-editor` KaTeX 离线渲染器、PG-010 笔记编辑器样式挂载与 PG-011 双端本地 PDF 轻弹窗预览桥接、动态任务/队列菜单、关窗三选一与退出分离、`Zotero.ProgressWindow` 后台通知、`history.json` 串行读写、原生 `cancellerReceiver` 中止、逐图独立缓存与发送确认、PDF 解析与无标注原图裁切、后台运行器、缓存索引、原生嵌入式图片保存 |
 
 ## 数据流与约束
 
@@ -31,8 +32,8 @@
 
 在根目录执行 `make test`（需要 Node.js 18+）或 `make build`（追加 Python 3.9+ 打包与逐字节校验）：
 - 语法检查：覆盖 `src/bootstrap.js`、`src/lib/*.js` 与 `tests/trial.js`。
-- 单元测试：`verify.cjs`、`response-test.cjs`、`anchors-test.cjs`、`math-test.cjs`（16 项）、`prompts-parse-test.cjs`（21 项）、`render-test.cjs`、`tasks-test.cjs`（12 组）、`workflow-test.cjs`（20 大场景，含多域降级、短引数字及百分号覆盖、逐面板证据校验、引用上下文、旧逐图回答兼容、逐图补缺、错图拒绝、取消与复用、非模态发送确认、缓存命中、离线重排、旧缓存诚实提示、分模块刷新失败回退、40 页分批续传、扫描件/换 PDF、无标注裁片与原生图片保存、延迟响应与后台关窗续跑、关闭缓存会话找回、原生 `cancellerReceiver` 取消与迟到响应隔离、360s 超时/HTTP 失败释放、异常退出重启中断恢复、零 `%`/ETA 断言、标准公式节点与正体/科学计数法美化、防 CommonMark 实体与路线截断、多论文串行队列与无缓存保护、后台通知与 `history.json` 脱敏/开关/清除），以及 Python 单测 `tests/update-manifest-test.py`（8 项，覆盖 `scripts/update_manifest.py` 清单生成、历史版本合并排序、标签/版本核对、HTTPS 约束、损坏清单拦截与篡改哈希校验）。
-- 打包验证：`scripts/build.py` 校验 `manifest.json`（版本号、插件 ID、HTTPS `update_url` 与 Zotero 兼容范围）、解析 XHTML、按 17 文件白名单生成 `dist/PaperGuide-0.3.17-dev.xpi` 并逐项比对字节。不会安装或访问用户库。
+- 单元测试：`verify.cjs`、`response-test.cjs`、`anchors-test.cjs`、`math-test.cjs`（16 项）、`prompts-parse-test.cjs`（21 项）、`render-test.cjs`、`tasks-test.cjs`（12 组）、`pdf-preview-test.cjs`（7 组，覆盖 PG-011 链接解析、锚点识别、图注匹配、LRU 缓存、方案 A 拦截、零误伤与干净卸载）、`workflow-test.cjs`（20 大场景，含多域降级、短引数字及百分号覆盖、逐面板证据校验、引用上下文、旧逐图回答兼容、逐图补缺、错图拒绝、取消与复用、非模态发送确认、缓存命中、离线重排、旧缓存诚实提示、分模块刷新失败回退、40 页分批续传、扫描件/换 PDF、无标注裁片与原生图片保存、延迟响应与后台关窗续跑、关闭缓存会话找回、原生 `cancellerReceiver` 取消与迟到响应隔离、360s 超时/HTTP 失败释放、异常退出重启中断恢复、零 `%`/ETA 断言、标准公式节点与正体/科学计数法美化、防 CommonMark 实体与路线截断、多论文串行队列与无缓存保护、后台通知与 `history.json` 脱敏/开关/清除），以及 Python 单测 `tests/update-manifest-test.py`（8 项，覆盖 `scripts/update_manifest.py` 清单生成、历史版本合并排序、标签/版本核对、HTTPS 约束、损坏清单拦截与篡改哈希校验）。
+- 打包验证：`scripts/build.py` 校验 `manifest.json`（版本号、插件 ID、HTTPS `update_url` 与 Zotero 兼容范围）、解析 XHTML、按 18 文件白名单生成 `dist/PaperGuide-<version>-dev.xpi` 并逐项比对字节。不会安装或访问用户库。
 
 ## 隔离 Zotero 原生自动更新测试
 

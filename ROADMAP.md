@@ -1,10 +1,18 @@
 # 阶段目标与验收清单
 
+[PG-011 PDF 第 N 页链接轻弹窗预览](docs/PG-011-pdf-page-preview-popup.md) · 0.3.24 已升级为方案 3「可拖动 & 钉住浮泡」（无黑遮罩、锚定链接带小尖角弹出、右侧窄栏自动向左伸出、支持顶栏拖拽移动/右下角调大小/📌 钉住边看边写且点新链接原地无缝切换、图优先局部高清裁图秒切整页、公式/表/阅读路线直出整页、全程 `annotationMode: 0` 且普通笔记零误伤），离线回归、隔离 Zotero 10 + Better Notes `3.3.6` 真机实测与 2x 截屏全部通过并安全安装启用至日常 Zotero（本地交付，未公开发布）。
+
+[PG-010 Zotero 笔记编辑器原生样式增强与纯 HTML 修复（A+B）](docs/PG-010-zotero-note-editor-redesign.md) · 0.3.22 已完成全入口复用编辑器挂载修复及 Better Notes 徽章对齐、扉页标签瑞士对齐、消弯钩与微交互像素级精修，真机并存截屏与隔离 E2E 全部通过并安全安装启用至日常 Zotero（本地交付，未公开发布）。
+
+[PG-009 生成笔记出版级排版与阅读界面重塑](docs/PG-009-note-typography-and-ui-redesign.md) · 0.3.19 已升级并由 PG-010 修复 Zotero 10 表格 50/50 均分及补齐编辑器原生样式增强。
+
+[PG-008 前端排版重塑](docs/PG-008-editorial-ui-polish.md) · 0.3.18 已完成阅读窗口初版重塑并由 PG-009 进一步升级。
+
 [PG-007 项目图标](docs/PG-007-icon.md) · 0.3.5 已安装并启用，日常 Zotero 的条目右键菜单图标与子菜单已实测。
 
 [PG-006 正文 PDF 选择器](docs/PG-006-pdf-picker.md) · 0.3.3 隔离测试通过，日常 Zotero 已加载并启用，日常菜单待目视复核。
 
-[PG-004 导读优化](docs/PG-004-note-quality-and-math-polish.md) · main 已发布 [v0.3.17](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.17)（汇总 0.3.7–0.3.17 精选导读、逐图解读、高清裁图、图注召回、核验去误杀与思考模式截断保护）。跨页断词核验源码已修复，未发版。[12 篇独立论文复验](docs/PG-004-note-quality-and-math-polish.md#独立论文复验2026-12-26)完成，组合方案、增量正号兼容和同页图号限制已在 main 实施并完成[跨领域验证](docs/PG-004-note-quality-and-math-polish.md#跨领域逐图验收2026-12-26)，未发布。专项优化暂停，待排版分支完成后再合并验收。
+[PG-004 导读优化](docs/PG-004-note-quality-and-math-polish.md) · main 已发布 [v0.3.17](https://github.com/ZhangZhuorui5850/PaperGuide/releases/tag/v0.3.17)（汇总 0.3.7–0.3.17 精选导读、逐图解读、高清裁图、图注召回、核验去误杀与思考模式截断保护）。跨页断词核验源码已修复，未发版。[12 篇独立论文复验](docs/PG-004-note-quality-and-math-polish.md#独立论文复验2026-12-26)完成，组合方案、增量正号兼容和同页图号限制已在 main 实施并完成[跨领域验证](docs/PG-004-note-quality-and-math-polish.md#跨领域逐图验收2026-12-26)，未发布。已与 PG-008 至 PG-011 完成[合并验收](https://github.com/ZhangZhuorui5850/PaperGuide/pull/1)，逐图专项仍暂停。
 
 当前已发布版本 `0.3.17`。阶段 1–4、[PG-001](docs/PG-001-task-center.md)、[PG-002](docs/PG-002-math-rendering.md)、[PG-004](docs/PG-004-note-quality-and-math-polish.md) 与 [PG-005](docs/PG-005-nonmodal-confirm-freeze.md) 全部功能、修复、离线回归测试与 Zotero 10 隔离库真机实测均已完成并交付。完成项附测试证据并同步更新 [CHANGELOG](CHANGELOG.md)。
 
