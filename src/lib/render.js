@@ -818,22 +818,40 @@
   // Use the exact same excerpts for consent, transmission and evidence checks.
   function figureReferences(pages,f) {
     const pattern = new RegExp('(?:\\bF\\s*i\\s*g(?:ures?|s)?\\.?\\s*(?:\\d+\\s*(?:,\\s*and|[,&]|and|–|-|to)\\s*)*|图\\s*)'+f.id+'(?!\\d|\\.\\d)','gi');
-    const refs = [];
+    const spans = [];
+    const width = 450, limit = 3;
     const order = pages.map((_,i)=>i+1).filter(n=>n!==f.page)
       .sort((a,b)=>Math.abs(a-f.page)-Math.abs(b-f.page));
-    for (const page of order) {
-      const text = String(pages[page-1] || '').replace(/\s+/g,' ').trim();
+    let hits = 0;
+    collect: for (const page of order) {
+      // Keep line-break evidence for quoteKey without changing window offsets.
+      const text = String(pages[page-1] || '').replace(/\s+/g,(space,i,raw)=>
+        raw[i-1]==='-' && space.includes('\n') ? '\n' : ' ').trim();
       let end = 0;
       for (const match of text.matchAll(pattern)) {
         if (match.index + match[0].length <= end) continue;
         const start = Math.max(0,match.index-280);
-        const excerpt = text.slice(start,start+450);
-        end = start + excerpt.length;
-        refs.push({page,text:excerpt});
-        if (refs.length === 3) return refs;
+        end = Math.min(text.length,start+width);
+        const last = spans.at(-1);
+        if (last?.page === page && last.end >= start) last.end = end;
+        else spans.push({page,text,start,end});
+        if (++hits === limit) break collect;
       }
     }
-    return refs;
+    // Reserve every original hit before spending spare characters on up to three sentence ends.
+    let spare = width*limit - spans.reduce((sum,s)=>sum+s.end-s.start,0);
+    return spans.map(({page,text,start,end},i)=>{
+      const cap = end + Math.floor(spare/(spans.length-i));
+      let stop = end, count = 0;
+      const boundary = /(?<!Fig)(?<! al)(?<!e\.g)(?<!i\.e)[.!?](?=\s+[A-Z0-9]|$)/g;
+      boundary.lastIndex = end;
+      while (boundary.exec(text) && boundary.lastIndex <= cap) {
+        stop = boundary.lastIndex;
+        if (++count === 3) break;
+      }
+      spare -= stop-end;
+      return {page,text:text.slice(start,stop)};
+    });
   }
 
   // A computational domain is a comparison point, never a replacement for a plot axis.
@@ -871,11 +889,15 @@
       '，与图示估计不同。可能为局部视图，请核对端点，勿用最外刻度代替。' : '';
   }
 
-  function figureNumbers(text) {
-    const normalized = figurePlain(text).replace(/\\%/g,'%').replace(/(\d)\s*\.\s*(?=\d)/g,'$1.')
+  function normalizedFigureNumbers(text) {
+    return figurePlain(text).replace(/\\%/g,'%').replace(/(\d)\s*\.\s*(?=\d)/g,'$1.')
       .replace(/(\d)(?:,|\s+,\s*)(?=\d{3}(?!\d))/g,'$1')
       .replace(/(\d)\s+%/g,'$1%').replace(/-\s+(?=\d)/g,'-');
-    return normalized.match(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?/g) || [];
+  }
+
+  const figureNumberPattern = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?/g;
+  function figureNumbers(text) {
+    return normalizedFigureNumbers(text).match(figureNumberPattern) || [];
   }
 
   function stripStructuralRefs(text) {
@@ -887,12 +909,19 @@
 
   function coveredNumbers(claim,quote) {
     const available = figureNumbers(quote);
-    return figureNumbers(stripStructuralRefs(claim)).every(value=>{
-      const i = available.indexOf(value);
+    const text = normalizedFigureNumbers(stripStructuralRefs(claim));
+    const allowGain = !/降低|下降|减少|下跌|下滑|降至|损失|负|未|不|没有/.test(text);
+    for (const match of text.matchAll(figureNumberPattern)) {
+      const value = match[0];
+      let i = available.indexOf(value);
+      // Only accept a missing plus for the number directly following an explicit increase.
+      if (i < 0 && allowGain && /(?:提高|增加|提升|上升|增长)了?\s*$/.test(text.slice(0,match.index))) {
+        i = available.indexOf('+'+value);
+      }
       if (i<0) return false;
       available.splice(i,1);
-      return true;
-    });
+    }
+    return true;
   }
 
   // Only display literal excerpts, not inferred claims, when recovering omitted details.

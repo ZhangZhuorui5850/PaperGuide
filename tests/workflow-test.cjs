@@ -3065,6 +3065,31 @@ function figureRegression(c) {
   const legacy = [{label:'正文条件 · PDF 第 9 页',text:'训练 5000 点，占 1%'},
     {label:'原文短引',text:'The rectangle marks the wake.'}];
   assert(c.PG_Render.auditFigureSections(legacy,sources,9).some(x=>x.label==='数字待核对'));
+  const crossPage = (source,quote,page=2) => {
+    const refs=c.PG_Render.figureReferences(['Fig. 1', 'Fig. 1 shows '+source],{id:'1',page:1});
+    return checked([{page,quote,conditions:'跨页预测结果'}],refs).includes('跨页预测结果');
+  };
+  const gain = (conditions,quote='AP and AP50 gain +8.2/9.5 AP',page=2) =>
+    checked([{page,quote,conditions}],[{page:2,text:quote}]).includes(conditions);
+  assert(gain('AP 与 AP50 分别累计提高 8.2 和 9.5'));
+  for (const bad of ['降低 8.2','未提高 8.2','提高 8.2%','提高 8.3','提高 -8.2','提高 9.5，基准为 8.2','提高 8.2 和 8.2'])
+    assert(!gain(bad),bad);
+  assert(!gain('提高 8.2','AP change −8.2'));
+  assert(!gain('提高 8.2','AP change +8.2',3));
+  const context = 'Fig. 1 '+ 'a'.repeat(440)+' results. Next result. Third result. Fourth result.';
+  const expanded = c.PG_Render.figureReferences(['',context],{page:1,id:'1'});
+  assert(expanded[0].text.endsWith('Third result.'));
+  const overlap = 'Fig. 1 '+'x'.repeat(450)+' Fig. 1 '+ 'z'.repeat(550);
+  const merged = c.PG_Render.figureReferences(['',overlap,context],{page:1,id:'1'});
+  assert.equal(merged.length,2);
+  assert(merged[0].text.includes('z'.repeat(150)));
+  assert(merged.reduce((n,x)=>n+x.text.length,0)<=1350);
+  assert(crossPage('make predic-\ntions ahead','make predictions ahead'));
+  assert(crossPage('long-\nterm forecasts','long-term forecasts'));
+  for(const args of [['long-term forecasts','longterm forecasts'],['long- term forecasts','longterm forecasts'],
+    ['loss -2 units','loss 2 units'],['loss 12 units','loss 2 units'],
+    ['make predic-\ntions ahead','make predictions later'],['make predic-\ntions ahead','make predictions ahead',3]])
+    assert(!crossPage(...args));
   assert.equal(legacy[0].text,'训练 5000 点，占 1%');
   const rich = read({route:'比较左右',contrast:'观察颜色变化',implication:'考虑采样条件',
     panels:[{name:'顶部',observation:'左蓝右红；红色为正速度',ticks:'y 轴 -5、0、5',
@@ -3264,6 +3289,14 @@ async function runScenario20() {
   };
   const run = (choice,transport=reply,confirmFn=async()=>true) =>
     c.analyzeFigures(item,pdf,cfg,base,choice,()=>{},transport,{confirmFn});
+  const samePage = {...base,pageTexts:['Fig. 1. Network architecture.\nFig. 2. Predicted solution.', '', 'Fig. 3. Measurements.']};
+  await c.analyzeFigures(item,pdf,{...cfg,cache:false},samePage,'1',()=>{},async (...args)=>{
+    assert(args[2].includes('关键观察与作者'));
+    assert(args[2].includes('只解读图 1 及其子图。图 2 有独立图注'));
+    return reply(...args);
+  },{confirmFn:async()=>true});
+  assert.equal(calls,1);
+  calls=0;
   const reused = await run('offline');
   assert.equal(calls,0);
   assert.equal(reused.figureNotes['1'].reading,'旧解读');
