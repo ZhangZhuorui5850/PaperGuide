@@ -1044,6 +1044,11 @@ function testSerialQueueAndQueueFormatting() {
 function testHistoryAllowlistAndSensitiveStripping() {
   console.log('10. Local history entry allowlist, sensitive stripping & one-line formatting');
   const PG_Tasks = require(TASKS_PATH);
+  const failed = PG_Tasks.createHistoryEntry({
+    id: 'fixture', status: 'failed', error: '{"api_key":"fixture-value","access_token":"fixture-token"}',
+  });
+  assert.ok(failed.error && !failed.error.includes('fixture-'));
+
 
   // Constants check
   assert.equal(PG_Tasks.HISTORY_SCHEMA_VERSION, 1);
